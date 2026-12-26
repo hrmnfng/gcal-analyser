@@ -18,6 +18,16 @@ Optional integrations:
 - Google Calendar API: `uv sync --extra dev --extra google`
 - PNG screenshots: `uv sync --extra dev --extra png`, then `uv run playwright install chromium`; run `uv run gcal-analyser render-png` after generating the HTML deck.
 
+## Portable app for Windows or Intel Mac
+
+The GitHub releases include an ICS-first portable archive for Windows x64 and Intel macOS. Download the archive for your computer, extract it, and keep `gcal-analyser`, `config.toml`, `triaged-categories.csv`, and `README.md` in the same folder. The released `triaged-categories.csv` is an empty schema-only starter. Python and uv are not required.
+
+- On Windows, double-click `gcal-analyser.exe` and choose an `.ics` or `.json` export in the file picker. You can also drag an `.ics` file onto the executable.
+- On an Intel Mac, run `./gcal-analyser` from the extracted folder and choose the export. The unsigned build may require **Open** from Finder's context menu the first time.
+- The executable opens a local triage page, then generates `output/wrapped-summary.json`, `output/wrapped.html`, and `output/wrapped-events.csv` and opens the private report.
+- Triage saves category and exclusion decisions in `triaged-categories.csv` beside the executable. This generated personal-state file is ignored by Git. Existing `categories.csv` files remain readable as a legacy fallback.
+- `credentials.json` and `token.json` are not included and are not needed for ICS/JSON analysis. Google Calendar OAuth remains optional, but requires your own desktop-app `credentials.json` and test-user authorization.
+
 ## Quick start with an export
 
 Each analysis is a fresh, self-contained run: the command reads a new ICS/JSON file or fetches events from Google, analyses those events in memory, and writes only the requested report files. Use `--input` for a local ICS or Google-shaped JSON file.
@@ -28,11 +38,11 @@ uv run gcal-analyser analyse --input path/to/calendar.ics --year 2026
 
 ICS/JSON files are read fresh each run and are not saved as an event cache. Limit analysis to a calendar year or inclusive date range using `--year 2026` or `--date-from 2026-04-01 --date-to 2026-09-30`. Dates are interpreted in the configured timezone; timed events crossing the range edges are included and their counted duration is clipped to the range. You can also set `date_from` and/or `date_to` in `config.toml`.
 
-The importer accepts a local JSON export in the same shape as Google Calendar `events.list` items. Generated files are written to `output/summary.json` and `output/wrapped.html`. They contain event titles, start times and available guest names or email addresses: keep both files private. Source events are held in memory only during that run.
+The importer accepts a local JSON export in the same shape as Google Calendar `events.list` items. Generated report files are written to `output/wrapped-summary.json`, `output/wrapped.html`, and `output/wrapped-events.csv`. They contain event titles, start times and available guest names or email addresses: keep them private. `wrapped-events.csv` contains one row for each event included in the final grouped categories. Source events are held in memory only during that run.
 
 ## Categories
 
-The default target timezone is Sydney (`Australia/Sydney`). Change `timezone` in `config.toml` or pass `--timezone Europe/London` to use another IANA timezone name, such as `America/Los_Angeles` or `Asia/Tokyo`; Python's standard timezone database parses these identifiers. Edit the rest of `config.toml` to adjust friend profile, shared categories, deterministic keyword rules, and fragmentation threshold. Edit `categories.csv` to add manual event decisions (columns: `event_key,title,category,exclude`). The event key is a Google/ICS event ID for a standalone event or a recurring-series ID for a series; the title is informational. This keeps same-title standalone events' manual choices independent. The `exclude` column is optional. A manual category override takes precedence over a rule; otherwise, title keyword rules are evaluated independently for each event. In triage, unmatched events start with no category and the exclusion checkbox unchecked; without triage, unmatched events are omitted from analysis.
+The default target timezone is Sydney (`Australia/Sydney`). Change `timezone` in `config.toml` or pass `--timezone Europe/London` to use another IANA timezone name, such as `America/Los_Angeles` or `Asia/Tokyo`; Python's standard timezone database parses these identifiers. Edit the rest of `config.toml` to adjust friend profile, shared categories, deterministic keyword rules, and fragmentation threshold. Edit `triaged-categories.csv` to add manual event decisions (columns: `event_key,title,category,exclude`). Existing `categories.csv` files are still read when no `triaged-categories.csv` exists. The event key is a Google/ICS event ID for a standalone event or a recurring-series ID for a series; the title is informational. This keeps same-title standalone events' manual choices independent. The `exclude` column is optional. A manual category override takes precedence over a rule; otherwise, title keyword rules are evaluated independently for each event. In triage, unmatched events start with no category and the exclusion checkbox unchecked; without triage, unmatched events are omitted from analysis.
 
 The category chart starts in **event count** view and includes a toggle to switch to timed event-hours. Expand each category to see its included events, dates, durations and available guests. Event counts include all-day events; all-day events are counted separately and excluded from timed event-hour totals. Timed multi-day events use elapsed duration. Overlaps are flagged but event-hours are not de-duplicated.
 
@@ -66,11 +76,19 @@ uv run gcal-analyser analyse --google --year 2026 --credentials credentials.json
 
 The same `analyse` command accepts either `--input FILE` or `--google`. Google input requires a date range (`--year`, `--date-from`/`--date-to`, or `--time-min`/`--time-max`) to avoid unintentionally fetching all history. Year/date bounds are converted to midnight in the configured timezone, including daylight-saving changes. Google access requests the read-only `calendar.events.readonly` scope and fetches expanded recurring instances with pagination. Calendar events are not persisted between runs. The OAuth `token.json` is retained locally so Google does not require interactive authorization every time; it is authentication state, not a calendar-data cache.
 
+## Generated files
+
+- **Input/state:** `config.toml` is the editable configuration; `triaged-categories.csv` stores manual categories and exclusions. A local Google OAuth run may additionally create `token.json` beside the executable or project files when credentials are supplied.
+- **Report stage:** each analysis writes `output/wrapped-summary.json`, `output/wrapped-events.csv`, and `output/wrapped.html`. These are the machine-readable summary, the final included event grouping, and the interactive presentation respectively.
+- **Optional image stage:** `render-png` writes `output/wrapped.png` from an existing `wrapped.html`.
+- **Python distribution stage:** releases contain `gcal_analyser-<version>-py3-none-any.whl` and `gcal_analyser-<version>.tar.gz`.
+- **Portable release stage:** releases contain `gcal-analyser-<version>-windows-x64.zip` and `gcal-analyser-<version>-macos-intel.zip`. Each archive contains the executable plus `config.toml`, `triaged-categories.csv`, and `README.md`.
+
 ## CI and releases
 
 Pull requests and pushes to `main` run Pyink formatting checks, Pylint, pytest, and the JavaScript syntax check. There is no npm project or npm lint script in this repository. Pull requests receive one updated comment showing whether the `pyproject.toml` version changed and whether merging it will create a release.
 
-A separate workflow runs on pushes to `main`. It compares the version before and after the push, reruns pytest, and builds the distributions when the version in `pyproject.toml` changes or is introduced for the first time. It then creates a `v<version>` Git tag and GitHub release with the wheel and source distribution attached. Existing tags are never overwritten. This project does not currently produce a standalone executable: `uv build` creates installable Python distributions, not a compiled binary.
+A separate workflow runs on pushes to `main`. It compares the version before and after the push and, when the version changed or was introduced, runs tests and creates a `v<version>` release. Each release includes the wheel, source distribution, and portable archives for Windows x64 and Intel macOS. Existing tags are never overwritten. Portable archives are built with PyInstaller, while `uv build` continues to produce installable Python distributions.
 
 ## Privacy and limitations
 

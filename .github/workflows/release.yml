@@ -57,9 +57,71 @@ jobs:
           )
           PY
 
+  build-executables:
+    name: Build ${{ matrix.platform }} executable
+    needs: version-check
+    if: needs.version-check.outputs.changed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x64
+            executable: gcal-analyser.exe
+          - os: macos-15-intel
+            platform: macos-intel
+            executable: gcal-analyser
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version-file: ".python-version"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Install bundle dependencies
+        run: uv sync --extra bundle --frozen
+
+      - name: Build executable
+        shell: bash
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: uv run pyinstaller --clean --noconfirm gcal-analyser.spec
+
+      - name: Smoke test and package executable
+        shell: bash
+        env:
+          EXECUTABLE: ${{ matrix.executable }}
+          PLATFORM: ${{ matrix.platform }}
+          VERSION: ${{ needs.version-check.outputs.version }}
+        run: |
+          "./dist/${EXECUTABLE}" --help >/dev/null
+          mkdir -p release-bundle release-assets
+          cp "dist/${EXECUTABLE}" release-bundle/
+          cp config.toml triaged-categories.example.csv README.md release-bundle/
+          mv release-bundle/triaged-categories.example.csv \
+            release-bundle/triaged-categories.csv
+          ARCHIVE_NAME="gcal-analyser-${VERSION}-${PLATFORM}" \
+            uv run python -c \
+              "import os, shutil; shutil.make_archive(os.path.join('release-assets', os.environ['ARCHIVE_NAME']), 'zip', 'release-bundle')"
+
+      - name: Upload executable archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: executable-${{ matrix.platform }}
+          path: release-assets/*.zip
+          if-no-files-found: error
+
   release:
     name: Create GitHub release
-    needs: version-check
+    needs:
+      - version-check
+      - build-executables
     if: needs.version-check.outputs.changed == 'true'
     runs-on: ubuntu-latest
     steps:
@@ -84,6 +146,13 @@ jobs:
 
       - name: Build distributions
         run: uv build
+
+      - name: Download executable archives
+        uses: actions/download-artifact@v8
+        with:
+          pattern: executable-*
+          path: dist
+          merge-multiple: true
 
       - name: Generate release notes
         env:
@@ -159,7 +228,12 @@ jobs:
                 "$GITHUB_SHA"
             fi
             echo
-            echo "## Install"
+            echo "## Portable apps"
+            echo
+            echo "Download the Windows x64 or Intel macOS archive from this release."
+            echo "No Python or uv installation is required for ICS/JSON analysis."
+            echo
+            echo "## Python install"
             echo
             echo '```sh'
             echo "uv tool install \"${wheel_url}\""

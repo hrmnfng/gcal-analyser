@@ -5,7 +5,9 @@ from __future__ import annotations
 # Descriptive pytest test names serve as the scenario documentation.
 # pylint: disable=missing-function-docstring
 
+import csv
 import json
+import sys
 from argparse import Namespace
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -18,10 +20,16 @@ from gcal_analyser.categorize import (
     load_config,
     load_overrides,
 )
-from gcal_analyser.cli import _google_time_bounds, main
+from gcal_analyser.cli import (
+    _default_overrides_path,
+    _google_time_bounds,
+    _portable_arguments,
+    main,
+)
 from gcal_analyser.importers import import_events
 from gcal_analyser.models import CalendarEvent
 from gcal_analyser.render import format_duration, render_html
+from gcal_analyser.resources import package_text
 from gcal_analyser.triage import render_triage_html
 
 
@@ -47,6 +55,47 @@ def event(
     return CalendarEvent.from_dict(
         {"title": title, "start": start, "end": end, "all_day": all_day}
     )
+
+
+def test_triage_javascript_is_available_as_package_data() -> None:
+    assert "fetch('/complete'" in package_text("triage.js")
+
+
+def test_default_overrides_name_prefers_legacy_fallback(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    legacy = tmp_path / "categories.csv"
+    legacy.write_text("event_key,title,category,exclude\n", encoding="utf-8")
+
+    assert _default_overrides_path() == Path("categories.csv")
+
+    (tmp_path / "triaged-categories.csv").write_text(
+        "event_key,title,category,exclude\n", encoding="utf-8"
+    )
+    assert _default_overrides_path() == Path("triaged-categories.csv")
+
+
+def test_portable_app_maps_dropped_calendar_file(monkeypatch) -> None:
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "argv", ["gcal-analyser", "calendar.ics"])
+
+    assert _portable_arguments(None) == [
+        "analyse",
+        "--input",
+        "calendar.ics",
+    ]
+
+
+def test_portable_app_uses_selected_calendar(monkeypatch) -> None:
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "argv", ["gcal-analyser"])
+
+    assert _portable_arguments(None, Path("calendar.ics")) == [
+        "analyse",
+        "--input",
+        "calendar.ics",
+    ]
 
 
 def test_duration_is_elapsed_before_timezone_display_conversion() -> None:
@@ -620,7 +669,9 @@ def test_ics_import_and_cli_end_to_end(tmp_path: Path, monkeypatch) -> None:
         )
         == 0
     )
-    summary = json.loads((output / "summary.json").read_text(encoding="utf-8"))
+    summary = json.loads(
+        (output / "wrapped-summary.json").read_text(encoding="utf-8")
+    )
     assert summary["event_count"] == 1
     assert summary["excluded_event_count"] == 1
     assert summary["categorized_event_hours"] == 1
@@ -636,6 +687,21 @@ def test_ics_import_and_cli_end_to_end(tmp_path: Path, monkeypatch) -> None:
     assert "Example Guest" in (output / "wrapped.html").read_text(
         encoding="utf-8"
     )
+    with (output / "wrapped-events.csv").open(
+        newline="", encoding="utf-8"
+    ) as stream:
+        event_rows = list(csv.DictReader(stream))
+    assert event_rows == [
+        {
+            "category": "Friends",
+            "title": "Project meeting",
+            "when": "Fri 01 May 2026, 09:00",
+            "duration_minutes": "60",
+            "all_day": "false",
+            "recurring": "false",
+            "attendees": "Example Guest <guest@example.com>",
+        }
+    ]
     assert not (tmp_path / ".gcal-analyser").exists()
     assert not (output / "triage.html").exists()
     assert overrides_path.is_file()

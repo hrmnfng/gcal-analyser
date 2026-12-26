@@ -20,6 +20,70 @@ from gcal_analyser.render import render_png, write_summary
 from gcal_analyser.triage import run_interactive_triage
 
 
+def _runtime_path(name: str, *, bundled_fallback: bool = False) -> Path:
+    """Resolve a writable default beside a frozen app or in the current dir."""
+    if not getattr(sys, "frozen", False):
+        return Path(name)
+    executable_path = Path(sys.executable).resolve().parent / name
+    if executable_path.exists() or not bundled_fallback:
+        return executable_path
+    bundle_root = Path(getattr(sys, "_MEIPASS", sys.executable))
+    return bundle_root / name
+
+
+def _default_overrides_path() -> Path:
+    """Prefer triaged-categories.csv and support the legacy filename."""
+    current = _runtime_path("triaged-categories.csv")
+    if current.exists():
+        return current
+    legacy = _runtime_path("categories.csv")
+    return legacy if legacy.exists() else current
+
+
+def _select_local_calendar() -> Path | None:
+    """Ask a desktop user for an ICS or JSON export when the app is opened."""
+    try:
+        import tkinter as tk  # pylint: disable=import-outside-toplevel
+        from tkinter import filedialog  # pylint: disable=import-outside-toplevel
+    except ImportError:
+        return None
+    root = tk.Tk()
+    root.withdraw()
+    selected = filedialog.askopenfilename(
+        title="Choose a calendar export",
+        filetypes=[
+            ("Calendar files", "*.ics *.json"),
+            ("ICS calendar", "*.ics"),
+            ("JSON calendar", "*.json"),
+        ],
+    )
+    root.destroy()
+    return Path(selected) if selected else None
+
+
+def _portable_arguments(
+    argv: list[str] | None,
+    selected_input: Path | None = None,
+) -> list[str] | None:
+    """Map no-argument and dropped-file launches to the analyse command."""
+    if argv is not None:
+        return argv
+    arguments = list(sys.argv[1:])
+    if not getattr(sys, "frozen", False):
+        return arguments
+    if len(arguments) == 1 and Path(arguments[0]).suffix.casefold() in {
+        ".ics",
+        ".json",
+    }:
+        return ["analyse", "--input", arguments[0]]
+    if arguments:
+        return arguments
+    selected_input = selected_input or _select_local_calendar()
+    if selected_input is None:
+        return None
+    return ["analyse", "--input", str(selected_input)]
+
+
 def _event_dicts_to_models(
     items: list[dict[str, object]],
 ) -> list[CalendarEvent]:
@@ -50,10 +114,10 @@ def _parser() -> argparse.ArgumentParser:
         help="Fetch from Google Calendar using OAuth",
     )
     analyse_parser.add_argument(
-        "--credentials", type=Path, default=Path("credentials.json")
+        "--credentials", type=Path, default=_runtime_path("credentials.json")
     )
     analyse_parser.add_argument(
-        "--token", type=Path, default=Path("token.json")
+        "--token", type=Path, default=_runtime_path("token.json")
     )
     analyse_parser.add_argument(
         "--time-min", help="Google API lower bound (RFC3339)"
@@ -62,13 +126,15 @@ def _parser() -> argparse.ArgumentParser:
         "--time-max", help="Google API upper bound (RFC3339, exclusive)"
     )
     analyse_parser.add_argument(
-        "--config", type=Path, default=Path("config.toml")
+        "--config",
+        type=Path,
+        default=_runtime_path("config.toml", bundled_fallback=True),
     )
     analyse_parser.add_argument(
-        "--overrides", type=Path, default=Path("categories.csv")
+        "--overrides", type=Path, default=_default_overrides_path()
     )
     analyse_parser.add_argument(
-        "--output-dir", type=Path, default=Path("output")
+        "--output-dir", type=Path, default=_runtime_path("output")
     )
     analyse_parser.add_argument(
         "--year", type=int, help="analyse one calendar year, e.g. 2026"
@@ -209,7 +275,9 @@ def _run_analysis(args: argparse.Namespace) -> int:
             events, config, overrides, args.overrides
         )
     summary = build_summary(events, config, overrides)
-    summary_path, html_path = write_summary(summary, args.output_dir)
+    summary_path, html_path, events_path = write_summary(
+        summary, args.output_dir
+    )
     webbrowser.open(html_path.resolve().as_uri())
     print(
         json.dumps(
@@ -219,6 +287,7 @@ def _run_analysis(args: argparse.Namespace) -> int:
                 "timezone": summary["timezone"],
                 "summary": str(summary_path),
                 "html": str(html_path),
+                "events": str(events_path),
                 "triage_url": triage_url,
             },
             indent=2,
@@ -229,7 +298,10 @@ def _run_analysis(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """Parse CLI arguments and run the selected local report command."""
-    args = _parser().parse_args(argv)
+    portable_argv = _portable_arguments(argv)
+    if portable_argv is None:
+        return 0
+    args = _parser().parse_args(portable_argv)
     try:
         if args.command in ("analyse", "analyze"):
             return _run_analysis(args)
