@@ -19,7 +19,7 @@ png = [
 dev = [
   "pyink>=24.10,<26",
   "pylint>=3.3,<5",
-  "pytest>=8.3,<9",
+  "pytest>=8.3,<10",
 ]
 
 [project.scripts]
