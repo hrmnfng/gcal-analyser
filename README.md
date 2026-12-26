@@ -104,31 +104,16 @@ report rendering code.
 7. Redeploy after changing environment variables.
 
 The hosted route requests `calendar.events.readonly`, `openid`, and the user's
-canonical `userinfo.email` scope. OAuth uses PKCE, and the authorization state
-and code verifier are kept in a short-lived encrypted HttpOnly cookie. The
-email allow-list is checked during sign-in and on every use of the encrypted
-session cookie. OAuth tokens are also encrypted in an HttpOnly cookie;
-calendar events and generated reports exist only for the active request.
-Manual triage decisions are not persisted between sessions.
+email scope. The email allow-list is checked during sign-in and on every use of
+the encrypted session cookie. OAuth tokens are encrypted in an HttpOnly
+cookie; calendar events and generated reports exist only for the active
+request. Manual triage decisions are not persisted between sessions.
 
 The report and triage responses contain private event titles, timestamps, and
 guest details. They use `no-store`, strict referrer, frame-denial, and
 content-security headers. Vercel preview URLs are public infrastructure, so
 use the same email allow-list and a separate Google callback registration
 before exposing preview deployments.
-
-When testing a Preview deployment, use Vercel's stable Git branch URL rather
-than its unique per-commit URL. Configure `APP_BASE_URL` separately for the
-Preview and Production environments. Each value must exactly match its
-environment's origin and registered Google callback:
-
-```text
-<origin>/auth/callback
-```
-
-Do not initiate sign-in from Preview when `APP_BASE_URL` points to Production:
-the application redirects sign-in to the configured origin so its encrypted
-state cookie and callback remain on the same deployment environment.
 
 ## Generated files
 
