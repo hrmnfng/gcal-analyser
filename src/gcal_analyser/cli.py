@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-import webbrowser
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -17,7 +16,7 @@ from gcal_analyser.google_calendar import fetch_events
 from gcal_analyser.importers import import_events
 from gcal_analyser.models import CalendarEvent
 from gcal_analyser.render import render_png, write_summary
-from gcal_analyser.triage import write_triage_html
+from gcal_analyser.triage import run_interactive_triage
 
 
 def _event_dicts_to_models(
@@ -203,14 +202,13 @@ def _run_analysis(args: argparse.Namespace) -> int:
     events, source_label = _load_event_source(args, config)
     categories = set(config["shared_categories"]) | {"misc"}
     overrides = load_overrides(args.overrides, categories)
+    triage_url = None
+    if args.triage:
+        overrides, triage_url = run_interactive_triage(
+            events, config, overrides, args.overrides
+        )
     summary = build_summary(events, config, overrides)
     summary_path, html_path = write_summary(summary, args.output_dir)
-    triage_path = None
-    if args.triage:
-        triage_path = write_triage_html(
-            events, config, overrides, args.output_dir / "triage.html"
-        )
-        webbrowser.open(triage_path.resolve().as_uri())
     print(
         json.dumps(
             {
@@ -219,7 +217,7 @@ def _run_analysis(args: argparse.Namespace) -> int:
                 "timezone": summary["timezone"],
                 "summary": str(summary_path),
                 "html": str(html_path),
-                "triage": str(triage_path) if triage_path else None,
+                "triage_url": triage_url,
             },
             indent=2,
         )

@@ -118,18 +118,29 @@ def build_summary(
     ranged_events = _filter_to_date_range(
         events, target_zone, date_from, date_to
     )
-    excluded_event_count = sum(
-        event.override_key in excluded_keys
-        and event.status != "cancelled"
-        and event.end >= event.start
+    candidate_events = [
+        event
         for event in ranged_events
+        if event.status != "cancelled" and event.end >= event.start
+    ]
+    assigned_categories = {
+        event.id: assign_category(event, rules, category_overrides, categories)[
+            0
+        ]
+        for event in candidate_events
+    }
+    excluded_keys = set(excluded_keys) | {
+        event.override_key
+        for event in candidate_events
+        if assigned_categories[event.id] is None
+    }
+    excluded_event_count = sum(
+        event.override_key in excluded_keys for event in candidate_events
     )
     active_events = [
         event
-        for event in ranged_events
-        if event.status != "cancelled"
-        and event.end >= event.start
-        and event.override_key not in excluded_keys
+        for event in candidate_events
+        if event.override_key not in excluded_keys
     ]
     category_minutes: Counter[str] = Counter()
     category_event_counts: Counter[str] = Counter()
@@ -139,9 +150,7 @@ def build_summary(
     timed_count = 0
     day_counts: Counter[str] = Counter()
     for event in active_events:
-        category, _source = assign_category(
-            event, rules, category_overrides, categories
-        )
+        category = assigned_categories[event.id]
         category_event_counts[category or "Uncategorized"] += 1
         title_counts[
             (

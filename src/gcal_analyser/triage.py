@@ -6,9 +6,12 @@ import json
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from typing import Any
+import threading
+from typing import Any, cast
 from zoneinfo import ZoneInfo
+import webbrowser
 
 from gcal_analyser.analytics import _filter_to_date_range
 from gcal_analyser.categorize import (
@@ -16,6 +19,7 @@ from gcal_analyser.categorize import (
     assign_category,
     display_category,
     normalize_title,
+    save_overrides,
 )
 from gcal_analyser.models import CalendarEvent
 
@@ -169,11 +173,14 @@ const monthGrid = document.querySelector('#months');
 const yearPicker = document.querySelector('#years');
 const monthHeading = document.querySelector('#month-heading');
 const monthEmpty = document.querySelector('#month-empty');
+const changedCategories = new Set();
 const assignments = new Map(
   entries.map((entry) => [entry.event_key, entry.suggested_category || ''])
 );
 const excluded = new Set(
-  entries.filter((entry) => entry.excluded).map((entry) => entry.event_key)
+  entries
+    .filter((entry) => entry.excluded || !entry.suggested_category)
+    .map((entry) => entry.event_key)
 );
 const monthNames = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -228,11 +235,14 @@ function renderMonth(month) {
 
   const status = document.createElement('small');
   if (isExcluded) {
-    status.textContent = 'Excluded from analysis';
+    status.textContent = entry.suggested_category
+      ? 'Excluded from analysis'
+      : 'No automatic match · excluded unless assigned';
   } else if (entry.source === 'rule') {
-    status.textContent = `Suggested: ${entry.suggested_label} (rule)`;
+    status.textContent =
+      `Auto rule: ${entry.suggested_label} · confirm or change`;
   } else if (entry.source === 'override') {
-    status.textContent = 'Current manual override';
+    status.textContent = `Saved manual category: ${entry.suggested_label}`;
   } else if (entry.suggested_category) {
     status.textContent = 'Previously assigned category';
   } else {
@@ -267,15 +277,21 @@ function renderMonth(month) {
     else excluded.delete(entry.event_key);
     select.disabled = excludeCheckbox.checked;
     row.classList.toggle('excluded-row', excludeCheckbox.checked);
-    status.textContent = excludeCheckbox.checked
-      ? 'Excluded from analysis'
-      : entry.source === 'rule'
-        ? `Suggested: ${entry.suggested_label} (rule)`
-        : entry.source === 'override'
-          ? 'Current manual override'
-          : entry.suggested_category
-            ? 'Previously assigned category'
-            : 'Needs a category';
+    if (excludeCheckbox.checked) {
+      status.textContent = entry.suggested_category
+        ? 'Excluded from analysis'
+        : 'No automatic match · excluded unless assigned';
+    } else if (entry.source === 'rule') {
+      status.textContent = `Auto rule: ${entry.suggested_label} · confirm or change`;
+    } else if (entry.source === 'override') {
+      status.textContent = `Saved manual category: ${entry.suggested_label}`;
+    } else {
+      status.textContent = 'Category selected';
+    } else if (entry.suggested_category) {
+      status.textContent = 'Previously assigned category';
+    } else {
+      status.textContent = 'Needs a category';
+    }
     renderMonthCards(activeYear);
     updateProgress();
   });
@@ -301,6 +317,33 @@ function renderMonth(month) {
   select.value = assignments.get(entry.event_key) || '';
   select.addEventListener('change', () => {
     assignments.set(entry.event_key, select.value);
+    changedCategories.add(entry.event_key);
+    if (select.value) {
+      excluded.delete(entry.event_key);
+      excludeCheckbox.checked = false;
+      select.disabled = false;
+      if (select.value === (entry.suggested_category || '')) {
+        changedCategories.delete(entry.event_key);
+      } else {
+        changedCategories.add(entry.event_key);
+      }
+    } else {
+      excluded.add(entry.event_key);
+      excludeCheckbox.checked = true;
+      select.disabled = true;
+      changedCategories.add(entry.event_key);
+    }
+    row.classList.toggle('excluded-row', excludeCheckbox.checked);
+    if (!select.value) {
+      status.textContent = 'No automatic match · excluded from analysis';
+    } else if (select.value !== entry.suggested_category) {
+      const label = categories.find((item) => item.value === select.value)?.label;
+      status.textContent = `Manual selection: ${label}`;
+    } else if (entry.source === 'rule') {
+      status.textContent = `Auto rule: ${entry.suggested_label} · confirmed`;
+    } else if (entry.source === 'override') {
+      status.textContent = `Saved manual category: ${entry.suggested_label}`;
+    }
     renderMonthCards(activeYear);
     updateProgress();
   });
@@ -386,35 +429,150 @@ const initialMonth = months.find((month) => month.startsWith(activeYear));
 if (initialMonth) renderMonth(initialMonth);
 updateProgress();
 
-document.querySelector('#download').addEventListener('click', () => {
-  const quote = (value) => `"${String(value).replaceAll('"', '""')}"`;
-  const rows = entries
-    .filter((entry) =>
-      assignments.get(entry.event_key) ||
-      excluded.has(entry.event_key)
-    )
-    .sort((left, right) =>
-      left.event_key.localeCompare(right.event_key)
-    )
-    .map((entry) => {
-      const eventKey = quote(entry.event_key);
-      const title = quote(entry.title);
-      const category = quote(assignments.get(entry.event_key) || '');
-      const isExcluded = excluded.has(entry.event_key);
-      return `${eventKey},${title},${category},${isExcluded}`;
-    });
-  const csv = ['event_key,title,category,exclude', ...rows].join('\\r\\n');
-  const blob = new Blob([csv], {type: 'text/csv;charset=utf-8'});
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(blob);
-  link.download = 'categories.csv';
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+document.querySelector('#proceed').addEventListener('click', async () => {
+  const button = document.querySelector('#proceed');
+  const unprocessed = entries.filter((entry) =>
+    !assignments.get(entry.event_key) && !excluded.has(entry.event_key)
+  );
+  if (unprocessed.length) {
+    document.querySelector('#progress').textContent =
+      'Choose a category or exclude each remaining event before proceeding.';
+    return;
+  }
+  button.disabled = true;
+  button.textContent = 'Preparing summary…';
   document.querySelector('#progress').textContent =
-    `${rows.length} category/exclusion decisions downloaded. ` +
-    'Use this file with --overrides.';
+    'Sending reviewed choices to the local analysis process…';
+  try {
+    const response = await fetch('/complete', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        categories: Object.fromEntries(assignments),
+        excluded: [...excluded],
+        changed: [...changedCategories],
+      })
+    });
+    if (!response.ok) throw new Error(await response.text());
+    document.querySelector('#progress').textContent =
+      'Review saved. The summary is being generated; you can close this page.';
+    button.textContent = 'Summary started';
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = 'Proceed to summary analysis';
+    document.querySelector('#progress').textContent =
+      `Could not continue: ${error.message}`;
+  }
 });
 """
+
+
+class _ReviewHTTPServer(HTTPServer):
+    """Loopback-only server that receives triage decisions once."""
+
+    def __init__(
+        self,
+        page_html: str,
+        event_keys: set[str],
+        categories: set[str],
+    ) -> None:
+        self.page_html = page_html
+        self.event_keys = event_keys
+        self.categories = categories
+        self.completed = threading.Event()
+        self.submission: dict[str, Any] | None = None
+        super().__init__(("127.0.0.1", 0), _ReviewRequestHandler)
+
+
+class _ReviewRequestHandler(BaseHTTPRequestHandler):
+    """Serve the review page and validate its local completion submission."""
+
+    def do_GET(self) -> None:  # pylint: disable=invalid-name
+        """Serve the self-contained page from this one-run local session."""
+        server = cast(_ReviewHTTPServer, self.server)
+        if self.path != "/":
+            self.send_error(404)
+            return
+        self._send_body(200, server.page_html, "text/html; charset=utf-8")
+
+    def do_POST(self) -> None:  # pylint: disable=invalid-name
+        """Accept and validate the final category/exclusion choices."""
+        server = cast(_ReviewHTTPServer, self.server)
+        if self.path != "/complete":
+            self.send_error(404)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 1_000_000:
+                raise ValueError("Invalid review submission size.")
+            payload = json.loads(self.rfile.read(length))
+            submission = self._validate_submission(payload, server)
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            self._send_body(400, str(exc), "text/plain; charset=utf-8")
+            return
+
+        server.submission = submission
+        server.completed.set()
+        self._send_body(
+            200,
+            "<!doctype html><title>Review saved</title>"
+            "<p>Review saved. Summary is generating; "
+            "you may close this page.</p>",
+            "text/html; charset=utf-8",
+        )
+
+    def log_message(self, format: str, *args: object) -> None:
+        """Avoid writing local event-review requests to the terminal log."""
+
+    def _send_body(self, status: int, body: str, content_type: str) -> None:
+        encoded = body.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(encoded)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(encoded)
+
+    @staticmethod
+    def _validate_submission(
+        payload: Any,
+        server: _ReviewHTTPServer,
+    ) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise ValueError("The review submission must be an object.")
+        categories = payload.get("categories")
+        excluded = payload.get("excluded")
+        changed = payload.get("changed")
+        if not isinstance(categories, dict):
+            raise ValueError("The submission is missing category choices.")
+        if not isinstance(excluded, list) or not isinstance(changed, list):
+            raise ValueError("The submission is missing review decisions.")
+        if set(categories) != server.event_keys:
+            raise ValueError(
+                "The submitted event keys do not match this review."
+            )
+        if not set(excluded).issubset(server.event_keys):
+            raise ValueError(
+                "The submission contains an unknown excluded event."
+            )
+        if not set(changed).issubset(server.event_keys):
+            raise ValueError(
+                "The submission contains an unknown changed event."
+            )
+        for event_key, category in categories.items():
+            if not isinstance(category, str):
+                raise ValueError("Each category choice must be text.")
+            if category and category not in server.categories:
+                raise ValueError(f"Unknown category: {category}")
+            if not category and event_key not in excluded:
+                raise ValueError(
+                    "Choose a category or exclude each unclassified event."
+                )
+        return {
+            "categories": categories,
+            "excluded": set(excluded),
+            "changed": set(changed),
+        }
 
 
 def _event_datetime(event: CalendarEvent, zone: ZoneInfo) -> str:
@@ -581,9 +739,10 @@ def render_triage_html(
         "<body><main>",
         '<div class="eyebrow">Manual review</div>',
         "<h1>Give your events<br>a category.</h1>",
-        "<p>Review each unique event title and confirm or change its "
-        "suggested category. Download a CSV to use as overrides on the "
-        "next run.</p>",
+        "<p><strong>Auto rules</strong> produce preselected category "
+        "suggestions. Confirm or change them here; unclassified events are "
+        "excluded by default. Your reviewed choices are saved before the "
+        "summary is generated.</p>",
         "<p>Every event type is shown, including ones already assigned by "
         "rules or overrides. Choose a month to review its events "
         "in date order.</p>",
@@ -591,7 +750,8 @@ def render_triage_html(
         "includes raw calendar titles and timestamps. Keep it local and do not "
         "share or publish this file.</div>",
         '<div class="toolbar">',
-        '<button id="download" type="button">Download categories.csv</button>',
+        '<button id="proceed" type="button">'
+        "Proceed to summary analysis</button>",
         '<span class="progress" id="progress" aria-live="polite"></span>',
         "</div>",
         '<div class="year-picker" id="years" aria-label="Choose a year"></div>',
@@ -626,3 +786,76 @@ def write_triage_html(
         render_triage_html(events, config, overrides), encoding="utf-8"
     )
     return path
+
+
+def _serve_review_page(
+    page_html: str,
+    event_keys: set[str],
+    categories: set[str],
+) -> tuple[dict[str, Any], str]:
+    """Open the review in a browser and wait for its validated submission."""
+    server = _ReviewHTTPServer(page_html, event_keys, categories)
+    host, port = server.server_address
+    review_url = f"http://{host}:{port}/"
+    server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    server_thread.start()
+    try:
+        webbrowser.open(review_url)
+        print(f"Review calendar categories at {review_url}")
+        if not server.completed.wait(timeout=3600):
+            raise RuntimeError(
+                "Triage review timed out before summary continuation."
+            )
+        if server.submission is None:
+            raise RuntimeError(
+                "Triage ended without a validated review submission."
+            )
+        return server.submission, review_url
+    finally:
+        server.shutdown()
+        server.server_close()
+        server_thread.join(timeout=5)
+
+
+def _merge_review_decisions(
+    overrides: CategoryOverrides,
+    event_keys: set[str],
+    submission: dict[str, Any],
+) -> CategoryOverrides:
+    """Merge changed categories and all current exclusion choices."""
+    category_decisions = dict(overrides.categories)
+    for event_key in submission["changed"]:
+        category = submission["categories"][event_key]
+        if category:
+            category_decisions[event_key] = category
+        else:
+            category_decisions.pop(event_key, None)
+    excluded_keys = set(overrides.excluded_keys)
+    excluded_keys.difference_update(event_keys)
+    excluded_keys.update(submission["excluded"])
+    return CategoryOverrides(
+        categories=category_decisions,
+        excluded_keys=frozenset(excluded_keys),
+    )
+
+
+def run_interactive_triage(
+    events: list[CalendarEvent],
+    config: dict[str, Any],
+    overrides: CategoryOverrides,
+    overrides_path: Path,
+) -> tuple[CategoryOverrides, str]:
+    """Open local triage, persist decisions, and resume after user proceeds."""
+    payload = _triage_payload(events, config, overrides)
+    entries = payload["entries"]
+    event_keys = {entry["event_key"] for entry in entries}
+    title_by_key = {entry["event_key"]: entry["title"] for entry in entries}
+    categories = set(config["shared_categories"]) | {"misc"}
+    submission, review_url = _serve_review_page(
+        render_triage_html(events, config, overrides), event_keys, categories
+    )
+    reviewed_overrides = _merge_review_decisions(
+        overrides, event_keys, submission
+    )
+    save_overrides(overrides_path, reviewed_overrides, title_by_key)
+    return reviewed_overrides, review_url

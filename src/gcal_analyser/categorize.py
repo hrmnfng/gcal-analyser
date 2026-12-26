@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import csv
+import os
 import re
+import tempfile
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -120,3 +122,45 @@ def assign_category(
         ):
             return category, "rule"
     return None, "uncategorized"
+
+
+def save_overrides(
+    path: Path,
+    overrides: CategoryOverrides,
+    titles: dict[str, str],
+) -> None:
+    """Atomically persist identity-keyed category and exclusion decisions."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    event_keys = sorted(
+        set(overrides.categories) | set(overrides.excluded_keys)
+    )
+    fd, temporary_name = tempfile.mkstemp(
+        prefix=f"{path.stem}-",
+        suffix=path.suffix or ".csv",
+        dir=path.parent,
+        text=True,
+    )
+    try:
+        with os.fdopen(fd, "w", newline="", encoding="utf-8") as stream:
+            writer = csv.DictWriter(
+                stream,
+                fieldnames=["event_key", "title", "category", "exclude"],
+            )
+            writer.writeheader()
+            for event_key in event_keys:
+                writer.writerow(
+                    {
+                        "event_key": event_key,
+                        "title": titles.get(event_key, ""),
+                        "category": overrides.categories.get(event_key, ""),
+                        "exclude": str(
+                            event_key in overrides.excluded_keys
+                        ).lower(),
+                    }
+                )
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary_name, path)
+    finally:
+        if os.path.exists(temporary_name):
+            os.unlink(temporary_name)

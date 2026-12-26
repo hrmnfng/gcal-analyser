@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 from argparse import Namespace
 from pathlib import Path
+from urllib.request import Request, urlopen
 
 import pytest
 
@@ -27,6 +28,7 @@ from gcal_analyser.triage import render_triage_html
 CONFIG = {
     "shared_categories": [
         "relationships",
+        "friends",
         "family",
         "health",
         "career",
@@ -70,14 +72,21 @@ def test_all_day_events_are_counted_separately() -> None:
         {"title": "Holiday", "start": "2026-05-01", "end": "2026-05-02"}
     )
     summary = build_summary([item], CONFIG)
-    assert summary["all_day_event_count"] == 1
+    assert summary["all_day_event_count"] == 0
     assert summary["timed_event_hours"] == 0
-    uncategorized = next(
-        category
-        for category in summary["categories"]
-        if category["name"] == "Uncategorized"
+    assert summary["excluded_event_count"] == 1
+
+
+def test_uncategorized_events_are_excluded_from_summary_by_default() -> None:
+    item = event(
+        "Unmatched one-off",
+        "2026-05-01T09:00:00Z",
+        "2026-05-01T10:00:00Z",
     )
-    assert uncategorized["count"] == 1
+    summary = build_summary([item], CONFIG)
+    assert summary["event_count"] == 0
+    assert summary["excluded_event_count"] == 1
+    assert summary["timed_event_minutes"] == 0
 
 
 def test_override_takes_precedence_over_rules(tmp_path: Path) -> None:
@@ -178,7 +187,14 @@ def test_html_and_summary_do_not_expose_event_titles() -> None:
             "recurring_event_id": "private-series-id",
         }
     )
-    summary = build_summary([recurring], CONFIG)
+    config = {
+        **CONFIG,
+        "category_rules": {
+            **CONFIG["category_rules"],
+            "health": ["oncology"],
+        },
+    }
+    summary = build_summary([recurring], config)
     serialized = json.dumps(summary)
     html = render_html(summary)
     assert private_title not in serialized
@@ -208,9 +224,14 @@ def test_triage_page_shows_titles_dates_and_misc_option() -> None:
     assert "Project \\u003cPlanning\\u003e" in page
     assert '"normalized_title": "project planning"' in page
     assert '"datetimes": ["Fri 01 May 2026, 05:00"]' in page
-    assert "Download categories.csv" in page
+    assert "Proceed to summary analysis" in page
+    assert "Download categories.csv" not in page
+    assert "Auto rules" in page
+    assert "unclassified events are excluded by default" in page
+    assert "Saved manual category" in page
     assert '"suggested_label": "Career"' in page
-    assert "Suggested: ${entry.suggested_label} (rule)" in page
+    assert "Auto rule: ${entry.suggested_label}" in page
+    assert '"label": "Friends"' in page
     assert '"label": "Misc"' in page
     assert "<th>When</th>" in page
     assert "<th>Events</th>" not in page
@@ -365,7 +386,7 @@ def test_excluded_event_identity_is_omitted_and_counted(
                 "end": "2026-05-02T10:00:00Z",
             }
         ),
-        event("Doctor visit", "2026-05-03T09:00:00Z", "2026-05-03T10:00:00Z"),
+        event("Budget meeting", "2026-05-03T09:00:00Z", "2026-05-03T10:00:00Z"),
     ]
     summary = build_summary(events, CONFIG, overrides)
     assert summary["event_count"] == 2
@@ -402,7 +423,8 @@ def test_triage_keeps_excluded_titles_visible_and_marks_csv_state(
     assert "Exclude ${entry.title} from analysis" in page
     assert "select.disabled = isExcluded" in page
     assert "select.disabled = excludeCheckbox.checked" in page
-    assert "event_key,title,category,exclude" in page
+    assert "Proceed to summary analysis" in page
+    assert "fetch('/complete'" in page
     assert "const excluded = new Set" in page
 
 
@@ -445,33 +467,64 @@ def test_recurring_series_shares_one_identity_key() -> None:
 
 
 def test_ics_import_and_cli_end_to_end(tmp_path: Path, monkeypatch) -> None:
-    opened_pages = []
-    monkeypatch.setattr(
-        "gcal_analyser.cli.webbrowser.open",
-        lambda uri: opened_pages.append(uri) or True,
-    )
+    opened_pages: list[str] = []
     ics = tmp_path / "calendar.ics"
     ics.write_text(
         "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\n"
         "UID:evt-1\nSUMMARY:Project meeting\n"
         "DTSTART:20260501T090000Z\nDTEND:20260501T100000Z\n"
+        "END:VEVENT\nBEGIN:VEVENT\n"
+        "UID:evt-2\nSUMMARY:Unmatched one-off\n"
+        "DTSTART:20260502T110000Z\nDTEND:20260502T120000Z\n"
         "END:VEVENT\nEND:VCALENDAR\n",
         encoding="utf-8",
     )
     imported = import_events(ics)
-    assert len(imported) == 1
-    assert imported[0].title == "Project meeting"
-    assert imported[0].duration_minutes == 60
+    assert len(imported) == 2
+    project_event = next(
+        item for item in imported if item.title == "Project meeting"
+    )
+    unmatched_event = next(
+        item for item in imported if item.title == "Unmatched one-off"
+    )
+    assert project_event.duration_minutes == 60
+    assert unmatched_event.duration_minutes == 60
+
+    def submit_triage(url: str) -> bool:
+        opened_pages.append(url)
+        with urlopen(url) as response:
+            triage_html = response.read().decode("utf-8")
+        assert "Proceed to summary analysis" in triage_html
+        payload = {
+            "categories": {
+                project_event.override_key: "friends",
+                unmatched_event.override_key: "",
+            },
+            "excluded": [unmatched_event.override_key],
+            "changed": [project_event.override_key],
+        }
+        request = Request(
+            url + "complete",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(request) as response:
+            assert response.status == 200
+        return True
+
+    monkeypatch.setattr("gcal_analyser.triage.webbrowser.open", submit_triage)
 
     config = tmp_path / "config.toml"
     config.write_text(
         'timezone = "UTC"\nfriend = "test"\n'
         "fragmented_day_event_threshold = 2\n"
-        'shared_categories = ["career"]\n'
+        'shared_categories = ["career", "friends"]\n'
         '[category_rules]\ncareer = ["meeting"]\n',
         encoding="utf-8",
     )
     output = tmp_path / "out"
+    overrides_path = tmp_path / "categories.csv"
     assert (
         main(
             [
@@ -480,6 +533,8 @@ def test_ics_import_and_cli_end_to_end(tmp_path: Path, monkeypatch) -> None:
                 str(ics),
                 "--config",
                 str(config),
+                "--overrides",
+                str(overrides_path),
                 "--output-dir",
                 str(output),
                 "--year",
@@ -490,17 +545,24 @@ def test_ics_import_and_cli_end_to_end(tmp_path: Path, monkeypatch) -> None:
     )
     summary = json.loads((output / "summary.json").read_text(encoding="utf-8"))
     assert summary["event_count"] == 1
+    assert summary["excluded_event_count"] == 1
     assert summary["categorized_event_hours"] == 1
+    friends = next(
+        item for item in summary["categories"] if item["name"] == "Friends"
+    )
+    assert friends["count"] == 1
     assert summary["date_from"] == "2026-01-01"
     assert summary["date_to"] == "2026-12-31"
     assert "Project meeting" not in (output / "wrapped.html").read_text(
         encoding="utf-8"
     )
     assert not (tmp_path / ".gcal-analyser").exists()
-    triage_page = (output / "triage.html").read_text(encoding="utf-8")
-    assert "Project meeting" in triage_page
-    assert "#CCCCFF" in triage_page
-    assert "+<html" not in triage_page
+    assert not (output / "triage.html").exists()
+    assert overrides_path.is_file()
+    persisted = overrides_path.read_text(encoding="utf-8")
+    assert "event_key,title,category,exclude" in persisted
+    assert project_event.override_key in persisted
+    assert ",friends,false" in persisted
     assert len(opened_pages) == 1
 
     no_triage_output = tmp_path / "without-triage"
@@ -512,6 +574,8 @@ def test_ics_import_and_cli_end_to_end(tmp_path: Path, monkeypatch) -> None:
                 str(ics),
                 "--config",
                 str(config),
+                "--overrides",
+                str(overrides_path),
                 "--output-dir",
                 str(no_triage_output),
                 "--year",
