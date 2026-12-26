@@ -62,7 +62,7 @@ def fetch_events(
             request_args["timeMin"] = time_min
         if time_max:
             request_args["timeMax"] = time_max
-        response = service.events().list(**request_args).execute()
+        response = service.events().list(**request_args).execute()  # pylint: disable=no-member
         items.extend(response.get("items", []))
         page_token = response.get("nextPageToken")
         if not page_token:

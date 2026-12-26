@@ -203,8 +203,38 @@ def test_triage_page_shows_titles_dates_and_misc_option() -> None:
     assert '"label": "Misc"' in page
     assert "<th>When</th>" in page
     assert "<th>Events</th>" not in page
+    assert '"months": ["2026-01"' in page
+    assert '"2026-12"]' in page
+    assert 'id="month-grid"' not in page
+    assert 'id="months"' in page
+    assert "for (let monthNumber = 1; monthNumber <= 12" in page
+    assert "leftStart.localeCompare(rightStart)" in page
+    assert "rules or overrides" in page
     assert "#292966" in page and "#5C5C99" in page
     assert "+<html" not in page
+
+
+def test_triage_entries_are_time_ordered_and_keep_rule_assigned_items() -> None:
+    items = [
+        event(
+            "Later appointment", "2026-04-12T09:00:00Z", "2026-04-12T10:00:00Z"
+        ),
+        event(
+            "Planning meeting", "2026-01-03T09:00:00Z", "2026-01-03T10:00:00Z"
+        ),
+        event(
+            "Earlier appointment",
+            "2026-01-01T09:00:00Z",
+            "2026-01-01T10:00:00Z",
+        ),
+    ]
+    page = render_triage_html(items, CONFIG)
+    earlier_position = page.index('"title": "Earlier appointment"')
+    planning_position = page.index('"title": "Planning meeting"')
+    later_position = page.index('"title": "Later appointment"')
+    assert earlier_position < planning_position < later_position
+    assert '"suggested_category": "career"' in page
+    assert '"title": "Later appointment"' in page
 
 
 def test_misc_override_is_valid_and_used_in_summary(tmp_path: Path) -> None:

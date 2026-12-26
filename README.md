@@ -47,7 +47,7 @@ uv run gcal-analyser analyse --input path/to/calendar.ics --year 2026
 uv run gcal-analyser analyse --input path/to/calendar.ics --year 2026 --no-triage
 ```
 
-The page lists each unique normalized event title, its rule suggestion (if any), the event date/time stamp(s), average duration, and recurrence status. The event count column is omitted because instances are separate calendar items. Select one of the five main categories or **Misc** when none apply, then download `categories.csv`; pass that file with `--overrides` on later runs. The triage page includes raw event titles and timestamps, unlike the redacted Wrapped deck, so keep `output/triage.html` private and do not share it. Future LLM categorization should propose/verify suggestions through the same review workflow; no LLM is currently called.
+The page opens with a clickable 12-month preview. Choose a month to review its event types in chronological order; years are selectable when the input spans multiple years. Every event type is included, including types that already have a rule or manual category, so suggestions can be changed. Each row shows its date/time stamp(s), average duration, and recurrence status; the redundant event-count column is omitted. Select one of the five main categories or **Misc** when none apply, then download `categories.csv` and pass it with `--overrides` on later runs. The triage page includes raw event titles and timestamps, unlike the redacted Wrapped deck, so keep `output/triage.html` private and do not share it. Future LLM categorization should propose/verify suggestions through the same review workflow; no LLM is currently called.
 
 ## Google Calendar API (optional)
 
