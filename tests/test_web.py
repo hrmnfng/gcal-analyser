@@ -6,9 +6,12 @@ from __future__ import annotations
 # pylint: disable=missing-function-docstring
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 
 from gcal_analyser.web import (
+    _oauth_state_is_valid,
+    _remember_oauth_state,
+    _STATE_COOKIE,
     _WEB_SCOPES,
     WebSettings,
     _decrypt,
@@ -56,3 +59,29 @@ def test_web_session_cookie_rejects_tampering() -> None:
     with pytest.raises(HTTPException) as exc_info:
         _decrypt(SETTINGS, tampered)
     assert exc_info.value.status_code == 401
+
+
+def test_web_oauth_state_supports_multiple_recent_attempts() -> None:
+    first_request = Request({"type": "http", "headers": []})
+    first_cookie = _remember_oauth_state(first_request, SETTINGS, "state-one")
+    second_request = Request(
+        {
+            "type": "http",
+            "headers": [
+                (b"cookie", f"{_STATE_COOKIE}={first_cookie}".encode("ascii"))
+            ],
+        }
+    )
+    second_cookie = _remember_oauth_state(second_request, SETTINGS, "state-two")
+    callback_request = Request(
+        {
+            "type": "http",
+            "headers": [
+                (b"cookie", f"{_STATE_COOKIE}={second_cookie}".encode("ascii"))
+            ],
+        }
+    )
+
+    assert _oauth_state_is_valid(callback_request, SETTINGS, "state-one")
+    assert _oauth_state_is_valid(callback_request, SETTINGS, "state-two")
+    assert not _oauth_state_is_valid(callback_request, SETTINGS, "unknown")

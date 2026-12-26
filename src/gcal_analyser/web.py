@@ -259,6 +259,45 @@ def _set_session_cookie(
     )
 
 
+def _remember_oauth_state(
+    request: Request,
+    settings: WebSettings,
+    state: str,
+) -> str:
+    """Append a state to the browser's short-lived OAuth attempt list."""
+    states: list[str] = []
+    cookie = request.cookies.get(_STATE_COOKIE)
+    if cookie:
+        try:
+            saved = _decrypt(settings, cookie, max_age=600)
+            previous = saved.get("states", [])
+            if isinstance(previous, list):
+                states.extend(
+                    item for item in previous if isinstance(item, str)
+                )
+        except HTTPException:
+            pass
+    states.append(state)
+    return _encrypt(settings, {"states": states[-5:]})
+
+
+def _oauth_state_is_valid(
+    request: Request,
+    settings: WebSettings,
+    returned_state: str,
+) -> bool:
+    """Check a returned state against any recent OAuth login attempt."""
+    cookie = request.cookies.get(_STATE_COOKIE)
+    if not cookie:
+        return False
+    saved = _decrypt(settings, cookie, max_age=600)
+    states = saved.get("states", [])
+    return isinstance(states, list) and any(
+        isinstance(state, str) and secrets.compare_digest(returned_state, state)
+        for state in states
+    )
+
+
 def _refresh_credentials(credentials: Credentials) -> None:
     """Refresh an expired Google session when a refresh token is available."""
     if credentials.expired and credentials.refresh_token:
@@ -356,9 +395,12 @@ def home(request: Request) -> HTMLResponse:
 
 
 @app.get("/auth/login")
-def login() -> RedirectResponse:
+def login(request: Request) -> RedirectResponse:
     """Start a Google OAuth authorization-code flow."""
     settings = _settings()
+    request_origin = f"{request.url.scheme}://{request.url.netloc}"
+    if request_origin != settings.origin:
+        return RedirectResponse(f"{settings.base_url}/auth/login")
     state = secrets.token_urlsafe(32)
     url, returned_state = _oauth_flow(settings).authorization_url(
         access_type="offline",
@@ -369,7 +411,7 @@ def login() -> RedirectResponse:
     response = RedirectResponse(url)
     response.set_cookie(
         _STATE_COOKIE,
-        _encrypt(settings, {"state": returned_state}),
+        _remember_oauth_state(request, settings, returned_state),
         max_age=600,
         httponly=True,
         secure=settings.secure_cookies,
@@ -383,13 +425,9 @@ def callback(request: Request) -> RedirectResponse:
     """Validate OAuth state and create the user's encrypted session."""
     settings = _settings()
     state = request.query_params.get("state")
-    state_cookie = request.cookies.get(_STATE_COOKIE)
-    if not state or not state_cookie:
+    if not state:
         raise HTTPException(400, "The Google sign-in state is missing.")
-    saved_state = _decrypt(settings, state_cookie, max_age=600).get("state")
-    if not isinstance(saved_state, str) or not secrets.compare_digest(
-        state, saved_state
-    ):
+    if not _oauth_state_is_valid(request, settings, state):
         raise HTTPException(400, "The Google sign-in state did not match.")
 
     flow = _oauth_flow(settings, state)
