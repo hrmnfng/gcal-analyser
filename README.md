@@ -51,7 +51,7 @@ The page opens with a clickable 12-month preview. Choose a month to review event
 
 **Automatic rule vs. triage suggestion:** configured keyword rules assign a provisional category before triage. Triage shows that result as an **Auto rule** suggestion, preselects it, and lets you confirm it or choose a different category. This is not a second categorizer: the dropdown is the human review/override step for the rule result. Existing CSV assignments appear as saved manual categories. Events with no automatic or saved category begin at **Choose category…** with the Exclude checkbox unchecked; choosing a category includes them, while leaving the dropdown blank causes them to be omitted when proceeding. The Exclude checkbox is only for an explicit user exclusion.
 
-Each row shows its date/time stamp(s), average duration, recurrence status, and an exclusion checkbox. All exclusion checkboxes begin unchecked; leaving a category blank omits that event from the summary. Excluded events remain visible in triage so they can be re-included; their category dropdown is disabled while excluded. Click **Proceed to summary analysis** to save decisions to the configured overrides CSV and generate and open the Wrapped report. The Wrapped summary reports how many event instances were excluded. With `--no-triage`, unmatched events are excluded automatically.
+Each row shows its date/time stamp(s), average duration, recurrence status, and an exclusion checkbox. All exclusion checkboxes begin unchecked; leaving a category blank omits that event from the summary. Excluded events remain visible in triage so they can be re-included; their category dropdown is disabled while excluded. Click **Proceed to summary analysis** to save decisions to the configured overrides CSV and generate and open the Wrapped report. The Wrapped summary reports both excluded event instances and the count and duration of uncategorized events. With `--no-triage`, unmatched events are excluded automatically but remain represented in the uncategorized totals.
 
 ## Google Calendar API (optional)
 
@@ -65,6 +65,12 @@ uv run gcal-analyser analyse --google --year 2026 --credentials credentials.json
 ```
 
 The same `analyse` command accepts either `--input FILE` or `--google`. Google input requires a date range (`--year`, `--date-from`/`--date-to`, or `--time-min`/`--time-max`) to avoid unintentionally fetching all history. Year/date bounds are converted to midnight in the configured timezone, including daylight-saving changes. Google access requests the read-only `calendar.events.readonly` scope and fetches expanded recurring instances with pagination. Calendar events are not persisted between runs. The OAuth `token.json` is retained locally so Google does not require interactive authorization every time; it is authentication state, not a calendar-data cache.
+
+## CI and releases
+
+Pull requests and pushes to `main` run Pyink formatting checks, Pylint, pytest, and the JavaScript syntax check. There is no npm project or npm lint script in this repository. Pull requests receive one updated comment showing whether the `pyproject.toml` version changed and whether merging it will create a release.
+
+A separate workflow runs on pushes to `main`. It compares the version before and after the push, reruns pytest, and builds the distributions only when the version in `pyproject.toml` changed. It then creates a `v<version>` Git tag and GitHub release with the wheel and source distribution attached. Existing tags are never overwritten. This project does not currently produce a standalone executable: `uv build` creates installable Python distributions, not a compiled binary.
 
 ## Privacy and limitations
 

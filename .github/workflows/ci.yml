@@ -1,0 +1,127 @@
+name: CI
+run-name: >-
+  CI: ${{ github.event_name == 'pull_request' &&
+  format('PR #{0}', github.event.pull_request.number) ||
+  format('push to {0}', github.ref_name) }}
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Lint and test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Install development dependencies
+        run: uv sync --extra dev --frozen
+
+      - name: Check Python formatting
+        run: uv run pyink --check src tests
+
+      - name: Lint Python
+        run: uv run pylint src/gcal_analyser tests
+
+      - name: Run tests
+        run: uv run pytest
+
+      - name: Check JavaScript syntax
+        run: node --check src/gcal_analyser/triage.js
+
+  version-warning:
+    name: Report release status
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Compare project versions
+        id: version
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import os
+          import subprocess
+          import tomllib
+
+          def version_at(ref: str) -> str:
+              content = subprocess.check_output(
+                  ["git", "show", f"{ref}:pyproject.toml"],
+                  text=True,
+              )
+              return str(tomllib.loads(content)["project"]["version"])
+
+          base_version = version_at(os.environ["BASE_SHA"])
+          head_version = version_at(os.environ["HEAD_SHA"])
+          print(f"base_version={base_version}")
+          print(f"head_version={head_version}")
+          print(f"changed={str(base_version != head_version).lower()}")
+          PY
+
+      - name: Add or update release warning
+        uses: actions/github-script@v9
+        env:
+          BASE_VERSION: ${{ steps.version.outputs.base_version }}
+          HEAD_VERSION: ${{ steps.version.outputs.head_version }}
+          VERSION_CHANGED: ${{ steps.version.outputs.changed }}
+        with:
+          script: |
+            const marker = '<!-- gcal-analyser-release-status -->';
+            const changed = process.env.VERSION_CHANGED === 'true';
+            const status = changed
+              ? `⚠️ The version changed from \`${process.env.BASE_VERSION}\` to ` +
+                `\`${process.env.HEAD_VERSION}\`. A GitHub release will be created ` +
+                `after this is merged to \`main\`.`
+              : `ℹ️ The version remains \`${process.env.HEAD_VERSION}\`. No release ` +
+                `will be created for this pull request or after it is merged.`;
+            const body = `${marker}\n## Release status\n\n${status}`;
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(
+              github.rest.issues.listComments,
+              { owner, repo, issue_number }
+            );
+            const existing = comments.find(
+              (comment) => comment.body?.includes(marker) &&
+                comment.user?.type === 'Bot'
+            );
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number,
+                body,
+              });
+            }
