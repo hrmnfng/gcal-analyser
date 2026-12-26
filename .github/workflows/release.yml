@@ -1,5 +1,5 @@
 name: Release
-run-name: "Release candidate for ${{ github.ref_name }}"
+run-name: Release candidate check for push to ${{ github.ref }}
 
 on:
   push:
