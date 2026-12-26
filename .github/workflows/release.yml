@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: read
 
 jobs:
   version-check:
@@ -46,10 +47,20 @@ jobs:
                   return None
               return str(tomllib.loads(content)["project"]["version"])
 
-          before_version = version_at(os.environ["BEFORE_SHA"])
+          before_sha = os.environ["BEFORE_SHA"]
+          before_version = version_at(before_sha)
           after_version = version_at(os.environ["AFTER_SHA"])
           if after_version is None:
               raise RuntimeError("Could not read pyproject.toml version")
+          if before_version is None and set(before_sha) != {"0"}:
+              tags = subprocess.check_output(
+                  ["git", "tag", "--sort=-version:refname"], text=True
+              ).splitlines()
+              for tag in tags:
+                  released_version = version_at(tag)
+                  if released_version is not None:
+                      before_version = released_version
+                      break
           print(f"version={after_version}")
           print(
               "changed="
