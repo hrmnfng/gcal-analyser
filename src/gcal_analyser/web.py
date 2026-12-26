@@ -6,7 +6,6 @@ import base64
 import hashlib
 import html
 import json
-import logging
 import os
 import secrets
 from dataclasses import dataclass
@@ -23,8 +22,6 @@ from google.auth.transport.requests import AuthorizedSession
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
-from oauthlib.oauth2.rfc6749.errors import OAuth2Error
-from requests.exceptions import RequestException
 
 from gcal_analyser.analytics import build_summary
 from gcal_analyser.categorize import (
@@ -44,12 +41,12 @@ from gcal_analyser.triage import (
     validate_review_submission,
 )
 
-_LOGGER = logging.getLogger(__name__)
 _SESSION_COOKIE = "gcal_session"
 _STATE_COOKIE = "gcal_oauth_state"
 _WEB_SCOPES = [
     *SCOPES,
     "openid",
+    "email",
     "https://www.googleapis.com/auth/userinfo.email",
 ]
 _MAX_REQUEST_BYTES = 1_000_000
@@ -193,11 +190,7 @@ def _decrypt(
     return result
 
 
-def _oauth_flow(
-    settings: WebSettings,
-    state: str | None = None,
-    code_verifier: str | None = None,
-) -> Flow:
+def _oauth_flow(settings: WebSettings, state: str | None = None) -> Flow:
     """Create the Google authorization-code flow for the hosted callback."""
     client_config = {
         "web": {
@@ -212,7 +205,6 @@ def _oauth_flow(
         scopes=_WEB_SCOPES,
         state=state,
         redirect_uri=settings.redirect_uri,
-        code_verifier=code_verifier,
     )
 
 
@@ -271,51 +263,39 @@ def _remember_oauth_state(
     request: Request,
     settings: WebSettings,
     state: str,
-    code_verifier: str,
 ) -> str:
-    """Append PKCE state to the browser's short-lived OAuth attempt list."""
-    attempts: list[dict[str, str]] = []
+    """Append a state to the browser's short-lived OAuth attempt list."""
+    states: list[str] = []
     cookie = request.cookies.get(_STATE_COOKIE)
     if cookie:
         try:
             saved = _decrypt(settings, cookie, max_age=600)
-            previous = saved.get("attempts", [])
+            previous = saved.get("states", [])
             if isinstance(previous, list):
-                attempts.extend(
-                    item
-                    for item in previous
-                    if isinstance(item, dict)
-                    and isinstance(item.get("state"), str)
-                    and isinstance(item.get("code_verifier"), str)
+                states.extend(
+                    item for item in previous if isinstance(item, str)
                 )
         except HTTPException:
             pass
-    attempts.append({"state": state, "code_verifier": code_verifier})
-    return _encrypt(settings, {"attempts": attempts[-5:]})
+    states.append(state)
+    return _encrypt(settings, {"states": states[-5:]})
 
 
-def _oauth_attempt(
+def _oauth_state_is_valid(
     request: Request,
     settings: WebSettings,
     returned_state: str,
-) -> str | None:
-    """Return the PKCE verifier for a recent matching OAuth state."""
+) -> bool:
+    """Check a returned state against any recent OAuth login attempt."""
     cookie = request.cookies.get(_STATE_COOKIE)
     if not cookie:
-        return None
+        return False
     saved = _decrypt(settings, cookie, max_age=600)
-    attempts = saved.get("attempts", [])
-    if not isinstance(attempts, list):
-        return None
-    for attempt in attempts:
-        if (
-            isinstance(attempt, dict)
-            and isinstance(attempt.get("state"), str)
-            and isinstance(attempt.get("code_verifier"), str)
-            and secrets.compare_digest(returned_state, attempt["state"])
-        ):
-            return attempt["code_verifier"]
-    return None
+    states = saved.get("states", [])
+    return isinstance(states, list) and any(
+        isinstance(state, str) and secrets.compare_digest(returned_state, state)
+        for state in states
+    )
 
 
 def _refresh_credentials(credentials: Credentials) -> None:
@@ -422,8 +402,7 @@ def login(request: Request) -> RedirectResponse:
     if request_origin != settings.origin:
         return RedirectResponse(f"{settings.base_url}/auth/login")
     state = secrets.token_urlsafe(32)
-    flow = _oauth_flow(settings)
-    url, returned_state = flow.authorization_url(
+    url, returned_state = _oauth_flow(settings).authorization_url(
         access_type="offline",
         include_granted_scopes="true",
         prompt="consent",
@@ -432,9 +411,7 @@ def login(request: Request) -> RedirectResponse:
     response = RedirectResponse(url)
     response.set_cookie(
         _STATE_COOKIE,
-        _remember_oauth_state(
-            request, settings, returned_state, flow.code_verifier or ""
-        ),
+        _remember_oauth_state(request, settings, returned_state),
         max_age=600,
         httponly=True,
         secure=settings.secure_cookies,
@@ -450,28 +427,17 @@ def callback(request: Request) -> RedirectResponse:
     state = request.query_params.get("state")
     if not state:
         raise HTTPException(400, "The Google sign-in state is missing.")
-    code_verifier = _oauth_attempt(request, settings, state)
-    if not code_verifier:
+    if not _oauth_state_is_valid(request, settings, state):
         raise HTTPException(400, "The Google sign-in state did not match.")
 
-    flow = _oauth_flow(settings, state, code_verifier)
+    flow = _oauth_flow(settings, state)
     authorization_response = f"{settings.redirect_uri}?{request.url.query}"
-    try:
-        flow.fetch_token(authorization_response=authorization_response)
-    except (OAuth2Error, RequestException, ValueError) as exc:
-        _LOGGER.exception("Google OAuth token exchange failed.")
-        raise HTTPException(502, "Google OAuth token exchange failed.") from exc
+    flow.fetch_token(authorization_response=authorization_response)
     credentials = flow.credentials
-    try:
-        userinfo = AuthorizedSession(credentials).get(
-            "https://openidconnect.googleapis.com/v1/userinfo",
-            timeout=10,
-        )
-    except RequestException as exc:
-        _LOGGER.exception("Google OAuth identity lookup failed.")
-        raise HTTPException(
-            502, "Google OAuth identity lookup failed."
-        ) from exc
+    userinfo = AuthorizedSession(credentials).get(
+        "https://openidconnect.googleapis.com/v1/userinfo",
+        timeout=10,
+    )
     if userinfo.status_code != 200:
         raise HTTPException(
             502, "Google could not identify the signed-in user."
