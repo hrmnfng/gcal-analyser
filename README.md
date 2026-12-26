@@ -70,7 +70,7 @@ The same `analyse` command accepts either `--input FILE` or `--google`. Google i
 
 Pull requests and pushes to `main` run Pyink formatting checks, Pylint, pytest, and the JavaScript syntax check. There is no npm project or npm lint script in this repository. Pull requests receive one updated comment showing whether the `pyproject.toml` version changed and whether merging it will create a release.
 
-A separate workflow runs on pushes to `main`. It compares the version before and after the push, reruns pytest, and builds the distributions only when the version in `pyproject.toml` changed. It then creates a `v<version>` Git tag and GitHub release with the wheel and source distribution attached. Existing tags are never overwritten. This project does not currently produce a standalone executable: `uv build` creates installable Python distributions, not a compiled binary.
+A separate workflow runs on pushes to `main`. It compares the version before and after the push, reruns pytest, and builds the distributions when the version in `pyproject.toml` changes or is introduced for the first time. It then creates a `v<version>` Git tag and GitHub release with the wheel and source distribution attached. Existing tags are never overwritten. This project does not currently produce a standalone executable: `uv build` creates installable Python distributions, not a compiled binary.
 
 ## Privacy and limitations
 

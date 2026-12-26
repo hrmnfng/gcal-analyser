@@ -53,7 +53,7 @@ jobs:
           print(f"version={after_version}")
           print(
               "changed="
-              + str(before_version is not None and before_version != after_version).lower()
+              + str(before_version != after_version).lower()
           )
           PY
 

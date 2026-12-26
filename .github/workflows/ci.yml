@@ -69,16 +69,22 @@ jobs:
           import subprocess
           import tomllib
 
-          def version_at(ref: str) -> str:
-              content = subprocess.check_output(
-                  ["git", "show", f"{ref}:pyproject.toml"],
-                  text=True,
-              )
+          def version_at(ref: str) -> str | None:
+              try:
+                  content = subprocess.check_output(
+                      ["git", "show", f"{ref}:pyproject.toml"],
+                      text=True,
+                      stderr=subprocess.DEVNULL,
+                  )
+              except subprocess.CalledProcessError:
+                  return None
               return str(tomllib.loads(content)["project"]["version"])
 
           base_version = version_at(os.environ["BASE_SHA"])
           head_version = version_at(os.environ["HEAD_SHA"])
-          print(f"base_version={base_version}")
+          if head_version is None:
+              raise RuntimeError("pyproject.toml is missing from the pull request")
+          print(f"base_version={base_version or 'none'}")
           print(f"head_version={head_version}")
           print(f"changed={str(base_version != head_version).lower()}")
           PY
@@ -93,10 +99,16 @@ jobs:
           script: |
             const marker = '<!-- gcal-analyser-release-status -->';
             const changed = process.env.VERSION_CHANGED === 'true';
+            const introduced = process.env.BASE_VERSION === 'none';
             const status = changed
-              ? `⚠️ The version changed from \`${process.env.BASE_VERSION}\` to ` +
-                `\`${process.env.HEAD_VERSION}\`. A GitHub release will be created ` +
-                `after this is merged to \`main\`.`
+              ? introduced
+                ? `⚠️ This pull request introduces version ` +
+                  `\`${process.env.HEAD_VERSION}\` with \`pyproject.toml\`. ` +
+                  `A GitHub release will be created after it is merged to ` +
+                  `\`main\`.`
+                : `⚠️ The version changed from \`${process.env.BASE_VERSION}\` to ` +
+                  `\`${process.env.HEAD_VERSION}\`. A GitHub release will be created ` +
+                  `after this is merged to \`main\`.`
               : `ℹ️ The version remains \`${process.env.HEAD_VERSION}\`. No release ` +
                 `will be created for this pull request or after it is merged.`;
             const body = `${marker}\n## Release status\n\n${status}`;
