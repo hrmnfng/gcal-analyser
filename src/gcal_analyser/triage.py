@@ -257,41 +257,46 @@ class _ReviewRequestHandler(BaseHTTPRequestHandler):
         payload: Any,
         server: _ReviewHTTPServer,
     ) -> dict[str, Any]:
-        if not isinstance(payload, dict):
-            raise ValueError("The review submission must be an object.")
-        categories = payload.get("categories")
-        excluded = payload.get("excluded")
-        changed = payload.get("changed")
-        if not isinstance(categories, dict):
-            raise ValueError("The submission is missing category choices.")
-        if not isinstance(excluded, list) or not isinstance(changed, list):
-            raise ValueError("The submission is missing review decisions.")
-        if set(categories) != server.event_keys:
+        return validate_review_submission(
+            payload, server.event_keys, server.categories
+        )
+
+
+def validate_review_submission(
+    payload: Any,
+    event_keys: set[str],
+    categories: set[str],
+) -> dict[str, Any]:
+    """Validate and normalize a category-review submission."""
+    if not isinstance(payload, dict):
+        raise ValueError("The review submission must be an object.")
+    category_choices = payload.get("categories")
+    excluded = payload.get("excluded")
+    changed = payload.get("changed")
+    if not isinstance(category_choices, dict):
+        raise ValueError("The submission is missing category choices.")
+    if not isinstance(excluded, list) or not isinstance(changed, list):
+        raise ValueError("The submission is missing review decisions.")
+    if set(category_choices) != event_keys:
+        raise ValueError("The submitted event keys do not match this review.")
+    if not set(excluded).issubset(event_keys):
+        raise ValueError("The submission contains an unknown excluded event.")
+    if not set(changed).issubset(event_keys):
+        raise ValueError("The submission contains an unknown changed event.")
+    for event_key, category in category_choices.items():
+        if not isinstance(category, str):
+            raise ValueError("Each category choice must be text.")
+        if category and category not in categories:
+            raise ValueError(f"Unknown category: {category}")
+        if not category and event_key not in excluded:
             raise ValueError(
-                "The submitted event keys do not match this review."
+                "Choose a category or exclude each unclassified event."
             )
-        if not set(excluded).issubset(server.event_keys):
-            raise ValueError(
-                "The submission contains an unknown excluded event."
-            )
-        if not set(changed).issubset(server.event_keys):
-            raise ValueError(
-                "The submission contains an unknown changed event."
-            )
-        for event_key, category in categories.items():
-            if not isinstance(category, str):
-                raise ValueError("Each category choice must be text.")
-            if category and category not in server.categories:
-                raise ValueError(f"Unknown category: {category}")
-            if not category and event_key not in excluded:
-                raise ValueError(
-                    "Choose a category or exclude each unclassified event."
-                )
-        return {
-            "categories": categories,
-            "excluded": set(excluded),
-            "changed": set(changed),
-        }
+    return {
+        "categories": category_choices,
+        "excluded": set(excluded),
+        "changed": set(changed),
+    }
 
 
 def _event_datetime(event: CalendarEvent, zone: ZoneInfo) -> str:
@@ -386,7 +391,11 @@ def _triage_payload(
     ]
     entries.sort(key=lambda entry: entry["occurrences"][0]["sort"])
     month_keys = _month_keys(config, entries)
-    return {"entries": entries, "months": month_keys}
+    return {
+        "entries": entries,
+        "months": month_keys,
+        "year": int(config.get("date_from", f"{date.today().year}-01-01")[:4]),
+    }
 
 
 def _month_keys(
@@ -546,7 +555,7 @@ def _serve_review_page(
         server_thread.join(timeout=5)
 
 
-def _merge_review_decisions(
+def merge_review_decisions(
     overrides: CategoryOverrides,
     event_keys: set[str],
     submission: dict[str, Any],
@@ -583,7 +592,7 @@ def run_interactive_triage(
     submission, review_url = _serve_review_page(
         render_triage_html(events, config, overrides), event_keys, categories
     )
-    reviewed_overrides = _merge_review_decisions(
+    reviewed_overrides = merge_review_decisions(
         overrides, event_keys, submission
     )
     save_overrides(overrides_path, reviewed_overrides, title_by_key)

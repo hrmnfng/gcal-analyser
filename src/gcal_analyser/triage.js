@@ -258,18 +258,26 @@ document.querySelector('#proceed').addEventListener('click', async () => {
   button.disabled = true;
   button.textContent = 'Preparing summary…';
   document.querySelector('#progress').textContent =
-    'Sending reviewed choices to the local analysis process…';
+    'Sending reviewed choices to the analysis service…';
   try {
     const response = await fetch('/complete', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({
+        year: payload.year,
         categories: Object.fromEntries(assignments),
         excluded: [...finalExcluded],
         changed: [...changedCategories],
       })
     });
     if (!response.ok) throw new Error(await response.text());
+    const contentType = response.headers.get('Content-Type') || '';
+    if (contentType.includes('text/html')) {
+      document.open();
+      document.write(await response.text());
+      document.close();
+      return;
+    }
     document.querySelector('#progress').textContent =
       'Review saved. The summary is being generated; you can close this page.';
     button.textContent = 'Summary started';

@@ -2,6 +2,9 @@
 
 A local-first Python CLI for analysing Google Calendar exports and generating a static Wrapped-style HTML report. Calendar content and OAuth tokens remain on your machine. Generated reports include event and guest details, so keep them private. No backend or database is used.
 
+The same Python analysis core can also run as a private Vercel web app. The
+hosted path uses Google OAuth and does not persist calendar events or reports.
+
 ## Requirements
 
 - Python 3.11+
@@ -76,6 +79,41 @@ uv run gcal-analyser analyse --google --year 2026 --credentials credentials.json
 ```
 
 The same `analyse` command accepts either `--input FILE` or `--google`. Google input requires a date range (`--year`, `--date-from`/`--date-to`, or `--time-min`/`--time-max`) to avoid unintentionally fetching all history. Year/date bounds are converted to midnight in the configured timezone, including daylight-saving changes. Google access requests the read-only `calendar.events.readonly` scope and fetches expanded recurring instances with pagination. Calendar events are not persisted between runs. The OAuth `token.json` is retained locally so Google does not require interactive authorization every time; it is authentication state, not a calendar-data cache.
+
+## Private Vercel deployment
+
+The Vercel entrypoint is `gcal_analyser.web:app`. It exposes only the Google
+Calendar OAuth flow and uses the existing in-memory analysis, triage, and
+report rendering code.
+
+1. Rotate any previously exposed OAuth secret. Do not reuse the desktop OAuth
+   client for deployment.
+2. In the existing Google Cloud project, keep the OAuth consent screen in
+   **Testing** and add each permitted person as a test user.
+3. Create an OAuth client with application type **Web application**.
+4. Deploy the repository to Vercel. The first assigned
+   `<project>.vercel.app` hostname can be used; a custom domain is optional.
+5. Set these Vercel environment variables for Production:
+   - `GOOGLE_CLIENT_ID`
+   - `GOOGLE_CLIENT_SECRET`
+   - `SESSION_SECRET`: at least 32 random characters
+   - `APP_BASE_URL`: the exact production HTTPS URL
+   - `ALLOWED_EMAILS`: comma-separated permitted Google account emails
+6. Add `<APP_BASE_URL>/auth/callback` as an authorized redirect URI in the
+   Google web OAuth client.
+7. Redeploy after changing environment variables.
+
+The hosted route requests `calendar.events.readonly`, `openid`, and the user's
+email scope. The email allow-list is checked during sign-in and on every use of
+the encrypted session cookie. OAuth tokens are encrypted in an HttpOnly
+cookie; calendar events and generated reports exist only for the active
+request. Manual triage decisions are not persisted between sessions.
+
+The report and triage responses contain private event titles, timestamps, and
+guest details. They use `no-store`, strict referrer, frame-denial, and
+content-security headers. Vercel preview URLs are public infrastructure, so
+use the same email allow-list and a separate Google callback registration
+before exposing preview deployments.
 
 ## Generated files
 
