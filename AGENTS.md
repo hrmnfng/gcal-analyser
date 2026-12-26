@@ -25,3 +25,12 @@ All Python code in this repository, including tests and scripts, must follow the
 When these requirements conflict with older code, apply the guide to edited
 code and bring surrounding Python code into alignment when practical. The
 upstream style guide is authoritative if this document is unclear.
+
+## Credential handling
+
+- Never ask the user to provide or paste `credentials.json`, `token.json`, or
+  their contents.
+- Never open or inspect these files merely to configure, debug, or deploy the
+  application.
+- Treat these files as local secrets. Configure deployments only through
+  provider-managed environment variables or interactive secret prompts.

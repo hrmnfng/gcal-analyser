@@ -16,3 +16,6 @@ categories.csv
 credentials*.json
 token*.json
 client_secret*.json
+.env
+.env.local
+.vercel/
