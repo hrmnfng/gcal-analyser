@@ -9,7 +9,7 @@ import pytest
 from fastapi import HTTPException, Request
 
 from gcal_analyser.web import (
-    _oauth_state_is_valid,
+    _oauth_attempt,
     _remember_oauth_state,
     _STATE_COOKIE,
     _WEB_SCOPES,
@@ -29,8 +29,8 @@ SETTINGS = WebSettings(
 )
 
 
-def test_web_oauth_requests_google_email_scope_alias() -> None:
-    assert "email" in _WEB_SCOPES
+def test_web_oauth_requests_google_canonical_email_scope() -> None:
+    assert "email" not in _WEB_SCOPES
     assert "https://www.googleapis.com/auth/userinfo.email" in _WEB_SCOPES
 
 
@@ -63,7 +63,9 @@ def test_web_session_cookie_rejects_tampering() -> None:
 
 def test_web_oauth_state_supports_multiple_recent_attempts() -> None:
     first_request = Request({"type": "http", "headers": []})
-    first_cookie = _remember_oauth_state(first_request, SETTINGS, "state-one")
+    first_cookie = _remember_oauth_state(
+        first_request, SETTINGS, "state-one", "verifier-one"
+    )
     second_request = Request(
         {
             "type": "http",
@@ -72,7 +74,9 @@ def test_web_oauth_state_supports_multiple_recent_attempts() -> None:
             ],
         }
     )
-    second_cookie = _remember_oauth_state(second_request, SETTINGS, "state-two")
+    second_cookie = _remember_oauth_state(
+        second_request, SETTINGS, "state-two", "verifier-two"
+    )
     callback_request = Request(
         {
             "type": "http",
@@ -82,6 +86,12 @@ def test_web_oauth_state_supports_multiple_recent_attempts() -> None:
         }
     )
 
-    assert _oauth_state_is_valid(callback_request, SETTINGS, "state-one")
-    assert _oauth_state_is_valid(callback_request, SETTINGS, "state-two")
-    assert not _oauth_state_is_valid(callback_request, SETTINGS, "unknown")
+    assert (
+        _oauth_attempt(callback_request, SETTINGS, "state-one")
+        == "verifier-one"
+    )
+    assert (
+        _oauth_attempt(callback_request, SETTINGS, "state-two")
+        == "verifier-two"
+    )
+    assert _oauth_attempt(callback_request, SETTINGS, "unknown") is None

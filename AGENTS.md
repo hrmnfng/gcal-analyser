@@ -34,3 +34,13 @@ upstream style guide is authoritative if this document is unclear.
   application.
 - Treat these files as local secrets. Configure deployments only through
   provider-managed environment variables or interactive secret prompts.
+
+## Git and deployment workflow
+
+- Never commit or push changes directly to `main`.
+- Make changes on a feature or fix branch and open a pull request targeting
+  `main`.
+- Allow repository checks and the Vercel Preview deployment to validate the
+  pull request before merging.
+- Do not bypass the pull-request workflow unless the user explicitly requests
+  and confirms an emergency exception.
