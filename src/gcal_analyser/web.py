@@ -6,6 +6,7 @@ import base64
 import hashlib
 import html
 import json
+import logging
 import os
 import secrets
 from dataclasses import dataclass
@@ -22,6 +23,8 @@ from google.auth.transport.requests import AuthorizedSession
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
+from oauthlib.oauth2.rfc6749.errors import OAuth2Error
+from requests.exceptions import RequestException
 
 from gcal_analyser.analytics import build_summary
 from gcal_analyser.categorize import (
@@ -41,6 +44,7 @@ from gcal_analyser.triage import (
     validate_review_submission,
 )
 
+_LOGGER = logging.getLogger(__name__)
 _SESSION_COOKIE = "gcal_session"
 _STATE_COOKIE = "gcal_oauth_state"
 _WEB_SCOPES = [
@@ -432,12 +436,22 @@ def callback(request: Request) -> RedirectResponse:
 
     flow = _oauth_flow(settings, state)
     authorization_response = f"{settings.redirect_uri}?{request.url.query}"
-    flow.fetch_token(authorization_response=authorization_response)
+    try:
+        flow.fetch_token(authorization_response=authorization_response)
+    except (OAuth2Error, RequestException, ValueError) as exc:
+        _LOGGER.exception("Google OAuth token exchange failed.")
+        raise HTTPException(502, "Google OAuth token exchange failed.") from exc
     credentials = flow.credentials
-    userinfo = AuthorizedSession(credentials).get(
-        "https://openidconnect.googleapis.com/v1/userinfo",
-        timeout=10,
-    )
+    try:
+        userinfo = AuthorizedSession(credentials).get(
+            "https://openidconnect.googleapis.com/v1/userinfo",
+            timeout=10,
+        )
+    except RequestException as exc:
+        _LOGGER.exception("Google OAuth identity lookup failed.")
+        raise HTTPException(
+            502, "Google OAuth identity lookup failed."
+        ) from exc
     if userinfo.status_code != 200:
         raise HTTPException(
             502, "Google could not identify the signed-in user."
