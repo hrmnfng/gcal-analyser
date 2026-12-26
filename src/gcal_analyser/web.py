@@ -194,7 +194,11 @@ def _decrypt(
     return result
 
 
-def _oauth_flow(settings: WebSettings, state: str | None = None) -> Flow:
+def _oauth_flow(
+    settings: WebSettings,
+    state: str | None = None,
+    code_verifier: str | None = None,
+) -> Flow:
     """Create the Google authorization-code flow for the hosted callback."""
     client_config = {
         "web": {
@@ -209,6 +213,7 @@ def _oauth_flow(settings: WebSettings, state: str | None = None) -> Flow:
         scopes=_WEB_SCOPES,
         state=state,
         redirect_uri=settings.redirect_uri,
+        code_verifier=code_verifier,
     )
 
 
@@ -267,39 +272,51 @@ def _remember_oauth_state(
     request: Request,
     settings: WebSettings,
     state: str,
+    code_verifier: str,
 ) -> str:
-    """Append a state to the browser's short-lived OAuth attempt list."""
-    states: list[str] = []
+    """Append PKCE state to the browser's short-lived OAuth attempt list."""
+    attempts: list[dict[str, str]] = []
     cookie = request.cookies.get(_STATE_COOKIE)
     if cookie:
         try:
             saved = _decrypt(settings, cookie, max_age=600)
-            previous = saved.get("states", [])
+            previous = saved.get("attempts", [])
             if isinstance(previous, list):
-                states.extend(
-                    item for item in previous if isinstance(item, str)
+                attempts.extend(
+                    item
+                    for item in previous
+                    if isinstance(item, dict)
+                    and isinstance(item.get("state"), str)
+                    and isinstance(item.get("code_verifier"), str)
                 )
         except HTTPException:
             pass
-    states.append(state)
-    return _encrypt(settings, {"states": states[-5:]})
+    attempts.append({"state": state, "code_verifier": code_verifier})
+    return _encrypt(settings, {"attempts": attempts[-5:]})
 
 
-def _oauth_state_is_valid(
+def _oauth_attempt(
     request: Request,
     settings: WebSettings,
     returned_state: str,
-) -> bool:
-    """Check a returned state against any recent OAuth login attempt."""
+) -> str | None:
+    """Return the PKCE verifier for a recent matching OAuth state."""
     cookie = request.cookies.get(_STATE_COOKIE)
     if not cookie:
-        return False
+        return None
     saved = _decrypt(settings, cookie, max_age=600)
-    states = saved.get("states", [])
-    return isinstance(states, list) and any(
-        isinstance(state, str) and secrets.compare_digest(returned_state, state)
-        for state in states
-    )
+    attempts = saved.get("attempts", [])
+    if not isinstance(attempts, list):
+        return None
+    for attempt in attempts:
+        if (
+            isinstance(attempt, dict)
+            and isinstance(attempt.get("state"), str)
+            and isinstance(attempt.get("code_verifier"), str)
+            and secrets.compare_digest(returned_state, attempt["state"])
+        ):
+            return attempt["code_verifier"]
+    return None
 
 
 def _refresh_credentials(credentials: Credentials) -> None:
@@ -406,7 +423,8 @@ def login(request: Request) -> RedirectResponse:
     if request_origin != settings.origin:
         return RedirectResponse(f"{settings.base_url}/auth/login")
     state = secrets.token_urlsafe(32)
-    url, returned_state = _oauth_flow(settings).authorization_url(
+    flow = _oauth_flow(settings)
+    url, returned_state = flow.authorization_url(
         access_type="offline",
         include_granted_scopes="true",
         prompt="consent",
@@ -415,7 +433,9 @@ def login(request: Request) -> RedirectResponse:
     response = RedirectResponse(url)
     response.set_cookie(
         _STATE_COOKIE,
-        _remember_oauth_state(request, settings, returned_state),
+        _remember_oauth_state(
+            request, settings, returned_state, flow.code_verifier or ""
+        ),
         max_age=600,
         httponly=True,
         secure=settings.secure_cookies,
@@ -431,10 +451,11 @@ def callback(request: Request) -> RedirectResponse:
     state = request.query_params.get("state")
     if not state:
         raise HTTPException(400, "The Google sign-in state is missing.")
-    if not _oauth_state_is_valid(request, settings, state):
+    code_verifier = _oauth_attempt(request, settings, state)
+    if not code_verifier:
         raise HTTPException(400, "The Google sign-in state did not match.")
 
-    flow = _oauth_flow(settings, state)
+    flow = _oauth_flow(settings, state, code_verifier)
     authorization_response = f"{settings.redirect_uri}?{request.url.query}"
     try:
         flow.fetch_token(authorization_response=authorization_response)
