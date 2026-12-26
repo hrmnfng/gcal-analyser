@@ -12,7 +12,7 @@ A local-first Python CLI that analyses a personal Google Calendar, supports ICS/
 - **Analytics hygiene:** Keep all-day and multi-day events explicit; identify overlaps and fragmentation; preserve uncategorized remainder. Count each event's duration and flag overlaps rather than silently deduplicating time.
 - **Presentation:** Analytics produce a summary JSON contract, which is rendered separately into static HTML and optionally PNG.
 - **Distribution:** Designed for the user and a small group. Google OAuth testing-user flow is supported, with file import as an escape hatch.
-- **Friend-adaptive buckets:** Collapse by normalized title and recurring-series ID first. Known friends use editable shared categories; new friends may discover a reusable per-friend taxonomy and optionally map to shared categories.
+- **Friend-adaptive buckets:** Deterministic rules classify each event independently. Optional discovery can collapse recurring series, but standalone manual decisions use stable event IDs rather than title identity. Known friends use editable shared categories; new friends may discover a reusable per-friend taxonomy and optionally map to shared categories.
 - **Privacy:** Wrapped exports omit raw titles, descriptions, locations, attendee data, and exact timestamps by default. Discovery sends only normalized/collapsed title, count, average duration, and recurrence indicator, and only after explicit opt-in.
 
 ## Confirmed initial configuration
@@ -38,7 +38,7 @@ Keep normalized events in memory for the duration of one run and discard them wh
 
 ### 4. Categorization and taxonomy
 
-Collapse event instances by normalized title, recurring-series ID, and relevant traits. Apply deterministic rules, then CSV overrides, then cached LLM results for unresolved entries. Persist editable per-friend taxonomy JSON and category mappings. Keep title receipts independent of category assignments so taxonomy edits do not rewrite underlying counts.
+Apply deterministic title rules independently per event. Manual CSV categories and exclusions use explicit source identity keys (`event:<id>` for standalone events and `series:<recurring-id>` for recurring instances), never title-only lookup. Optional taxonomy discovery may collapse series instances, but must not merge unrelated one-off events solely because their titles match. Persist editable per-friend taxonomy JSON and category mappings. Keep title receipts independent of category assignments so taxonomy edits do not rewrite underlying counts.
 
 ### 5. Analytics and summary contract
 
@@ -48,7 +48,7 @@ Generate a versioned summary JSON containing event counts, event-hours, category
 
 Render a self-contained, offline-capable HTML deck from summary JSON. Keep rendering decoupled from analytics and default to redacted content. Format elapsed time as whole hours and minutes and capitalize category labels for presentation. Use the requested lavender palette (`#CCCCFF`, `#A3A3CC`, `#5C5C99`, `#292966`) with high-contrast neutrals as needed. Make PNG generation an optional extra so the basic workflow does not require browser tooling. Support per-friend output and only aggregate group charts where mappings are valid.
 
-Until an LLM reviewer is selected, each analysis opens a local HTML triage page by default; `--no-triage` skips it. The page shows a clickable 12-month preview, chronological event date/time stamps, deterministic suggestions, and all identified event types including pre-categorized ones. The five shared categories plus a manual-only `Misc` fallback are selectable; the user can confirm/change categories and download a CSV override file. Treat this page as sensitive because it contains raw titles and timestamps; keep it local and excluded from sharing. A future LLM should verify suggestions through the same review interface rather than silently changing assignments.
+Until an LLM reviewer is selected, each analysis opens a local HTML triage page by default; `--no-triage` skips it. The page shows a clickable 12-month preview, chronological event date/time stamps, deterministic suggestions, and all identified events including pre-categorized ones. Standalone events with identical titles stay independent: manual categories and exclusions use each event's source ID, while recurring instances share decisions only when their series ID matches. Title-based rules remain the only intentional mechanism for applying common categories by title. The category selector is disabled while an event is excluded. The five shared categories plus a manual-only `Misc` fallback are selectable. Treat the page as sensitive because it contains raw titles and timestamps; keep it local and excluded from sharing. A future LLM should verify suggestions through the same review interface rather than silently changing assignments.
 
 ### 7. Documentation and operational polish
 

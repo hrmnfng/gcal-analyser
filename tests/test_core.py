@@ -9,6 +9,8 @@ import json
 from argparse import Namespace
 from pathlib import Path
 
+import pytest
+
 from gcal_analyser.analytics import build_summary
 from gcal_analyser.categorize import (
     assign_category,
@@ -81,13 +83,22 @@ def test_all_day_events_are_counted_separately() -> None:
 def test_override_takes_precedence_over_rules(tmp_path: Path) -> None:
     path = tmp_path / "overrides.csv"
     path.write_text(
-        "title,category\nweekly planning,health\n", encoding="utf-8"
+        "event_key,title,category\nevent:planning-1,weekly planning,health\n",
+        encoding="utf-8",
     )
     overrides = load_overrides(path, set(CONFIG["shared_categories"]))
+    item = CalendarEvent.from_dict(
+        {
+            "id": "planning-1",
+            "title": "Weekly Planning",
+            "start": "2026-05-01T09:00:00Z",
+            "end": "2026-05-01T10:00:00Z",
+        }
+    )
     category, source = assign_category(
-        "Weekly Planning",
+        item,
         CONFIG["category_rules"],
-        overrides,
+        overrides.categories,
         set(CONFIG["shared_categories"]),
     )
     assert (category, source) == ("health", "override")
@@ -237,16 +248,80 @@ def test_triage_entries_are_time_ordered_and_keep_rule_assigned_items() -> None:
     assert '"title": "Later appointment"' in page
 
 
+def test_same_title_standalone_events_keep_independent_manual_decisions(
+    tmp_path: Path,
+) -> None:
+    first = CalendarEvent.from_dict(
+        {
+            "id": "same-title-1",
+            "title": "Planning meeting",
+            "start": "2026-01-10T09:00:00Z",
+            "end": "2026-01-10T10:00:00Z",
+        }
+    )
+    second = CalendarEvent.from_dict(
+        {
+            "id": "same-title-2",
+            "title": "Planning meeting",
+            "start": "2026-01-11T09:00:00Z",
+            "end": "2026-01-11T10:00:00Z",
+        }
+    )
+    overrides_path = tmp_path / "overrides.csv"
+    overrides_path.write_text(
+        "event_key,title,category,exclude\n"
+        f"{first.override_key},planning meeting,health,false\n"
+        f"{second.override_key},planning meeting,family,false\n",
+        encoding="utf-8",
+    )
+    overrides = load_overrides(
+        overrides_path,
+        set(CONFIG["shared_categories"]) | {"misc"},
+    )
+
+    report = render_triage_html([second, first], CONFIG, overrides)
+    assert report.count('"title": "Planning meeting"') == 2
+    assert f'"event_key": "{first.override_key}"' in report
+    assert f'"event_key": "{second.override_key}"' in report
+    assert report.count('"excluded": false') == 2
+    assert '"suggested_category": "health"' in report
+    assert '"suggested_category": "family"' in report
+
+    summary = build_summary([first, second], CONFIG, overrides)
+    assert summary["event_count"] == 2
+    assert summary["excluded_event_count"] == 0
+    health = next(
+        category
+        for category in summary["categories"]
+        if category["name"] == "Health"
+    )
+    family = next(
+        category
+        for category in summary["categories"]
+        if category["name"] == "Family"
+    )
+    assert health["count"] == 1
+    assert family["count"] == 1
+
+
 def test_misc_override_is_valid_and_used_in_summary(tmp_path: Path) -> None:
     path = tmp_path / "overrides.csv"
-    path.write_text("title,category\nrandom errand,misc\n", encoding="utf-8")
+    path.write_text(
+        "event_key,title,category\nevent:errand-1,random errand,misc\n",
+        encoding="utf-8",
+    )
     overrides = load_overrides(
         path, set(CONFIG["shared_categories"]) | {"misc"}
     )
     summary = build_summary(
         [
-            event(
-                "Random errand", "2026-05-01T09:00:00Z", "2026-05-01T10:00:00Z"
+            CalendarEvent.from_dict(
+                {
+                    "id": "errand-1",
+                    "title": "Random errand",
+                    "start": "2026-05-01T09:00:00Z",
+                    "end": "2026-05-01T10:00:00Z",
+                }
             )
         ],
         CONFIG,
@@ -259,6 +334,114 @@ def test_misc_override_is_valid_and_used_in_summary(tmp_path: Path) -> None:
     )
     assert misc["count"] == 1
     assert misc["minutes"] == 60
+
+
+def test_excluded_event_identity_is_omitted_and_counted(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "overrides.csv"
+    path.write_text(
+        "event_key,title,category,exclude\n"
+        "event:excluded-1,planning meeting,career,true\n",
+        encoding="utf-8",
+    )
+    overrides = load_overrides(
+        path, set(CONFIG["shared_categories"]) | {"misc"}
+    )
+    events = [
+        CalendarEvent.from_dict(
+            {
+                "id": "excluded-1",
+                "title": "Planning meeting",
+                "start": "2026-05-01T09:00:00Z",
+                "end": "2026-05-01T10:00:00Z",
+            }
+        ),
+        CalendarEvent.from_dict(
+            {
+                "id": "included-same-title",
+                "title": "Planning meeting",
+                "start": "2026-05-02T09:00:00Z",
+                "end": "2026-05-02T10:00:00Z",
+            }
+        ),
+        event("Doctor visit", "2026-05-03T09:00:00Z", "2026-05-03T10:00:00Z"),
+    ]
+    summary = build_summary(events, CONFIG, overrides)
+    assert summary["event_count"] == 2
+    assert summary["excluded_event_count"] == 1
+    assert summary["timed_event_hours"] == 2
+    report = render_html(summary)
+    assert "events excluded in triage" in report
+    assert ">2</div>" in report
+
+
+def test_triage_keeps_excluded_titles_visible_and_marks_csv_state(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "overrides.csv"
+    path.write_text(
+        "event_key,title,category,exclude\n"
+        "event:triage-1,planning meeting,career,true\n",
+        encoding="utf-8",
+    )
+    overrides = load_overrides(
+        path, set(CONFIG["shared_categories"]) | {"misc"}
+    )
+    item = CalendarEvent.from_dict(
+        {
+            "id": "triage-1",
+            "title": "Planning meeting",
+            "start": "2026-05-01T09:00:00Z",
+            "end": "2026-05-01T10:00:00Z",
+        }
+    )
+    page = render_triage_html([item], CONFIG, overrides)
+    assert '"title": "Planning meeting"' in page
+    assert '"excluded": true' in page
+    assert "Exclude ${entry.title} from analysis" in page
+    assert "select.disabled = isExcluded" in page
+    assert "select.disabled = excludeCheckbox.checked" in page
+    assert "event_key,title,category,exclude" in page
+    assert "const excluded = new Set" in page
+
+
+def test_title_keyed_override_csv_is_rejected_with_migration_guidance(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "old-overrides.csv"
+    path.write_text(
+        "title,category\nplanning meeting,career\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="must use event_key"):
+        load_overrides(path, set(CONFIG["shared_categories"]) | {"misc"})
+
+
+def test_recurring_series_shares_one_identity_key() -> None:
+    first = CalendarEvent.from_dict(
+        {
+            "id": "series-instance-1",
+            "title": "Weekly planning",
+            "start": "2026-01-01T09:00:00Z",
+            "end": "2026-01-01T10:00:00Z",
+            "recurringEventId": "series-1",
+        }
+    )
+    second = CalendarEvent.from_dict(
+        {
+            "id": "series-instance-2",
+            "title": "Weekly planning",
+            "start": "2026-01-08T09:00:00Z",
+            "end": "2026-01-08T10:00:00Z",
+            "recurringEventId": "series-1",
+        }
+    )
+    assert first.override_key == second.override_key == "series:series-1"
+    page = render_triage_html([first, second], CONFIG)
+    assert page.count('"event_key": "series:series-1"') == 1
+    assert '"label": "Thu 01 Jan 2026, 04:00"' in page
+    assert '"label": "Thu 08 Jan 2026, 04:00"' in page
 
 
 def test_ics_import_and_cli_end_to_end(tmp_path: Path, monkeypatch) -> None:

@@ -52,6 +52,13 @@ class CalendarEvent:
         seconds = (self.end - self.start).total_seconds()
         return max(0.0, seconds / 60)
 
+    @property
+    def override_key(self) -> str:
+        """Return a stable series or event identity for manual decisions."""
+        if self.recurring_event_id:
+            return f"series:{self.recurring_event_id}"
+        return f"event:{self.id}"
+
     def to_dict(self) -> dict[str, Any]:
         """Serialize the normalized event into JSON-compatible values."""
         data = asdict(self)

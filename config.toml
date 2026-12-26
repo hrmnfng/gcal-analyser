@@ -5,8 +5,8 @@ fragmented_day_event_threshold = 8
 shared_categories = ["relationships", "family", "health", "career", "self-care"]
 
 [category_rules]
-relationships = ["date", "therapy together", "couples"]
+relationships = ["date", "dinner", "birthday"]
 family = ["family", "mum", "dad"]
-health = ["doctor", "dentist", "gym", "workout", "therapy", "nurse"]
+health = ["doctor", "dentist", "gym", "workout", "therapy", "nurse", "physio"]
 career = ["meeting", "1:1", "standup", "interview", "work", "office"]
-self-care = ["meditation", "reading", "walk", "journaling", "massage"]
+self-care = ["meditation", "reading", "walk", "journaling", "massage", "haircut", "salon", "nail"]

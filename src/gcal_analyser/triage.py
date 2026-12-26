@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from gcal_analyser.analytics import _filter_to_date_range
 from gcal_analyser.categorize import (
+    CategoryOverrides,
     assign_category,
     display_category,
     normalize_title,
@@ -25,7 +26,7 @@ class _TriageOptions:
 
     zone: ZoneInfo
     rules: dict[str, list[str]]
-    overrides: dict[str, str]
+    overrides: CategoryOverrides
     categories: set[str]
 
 
@@ -132,6 +133,8 @@ th {
 }
 td.title { max-width: 380px; color: var(--white); font-weight: 700; }
 td small { display: block; color: var(--mist); font-weight: 400; }
+.excluded-row td { opacity: .6; }
+.exclude-control { width: 20px; min-width: 20px; height: 20px; accent-color: #CCCCFF; }
 .dates { min-width: 210px; max-height: 120px; overflow: auto; }
 .dates div { padding: 2px 0; white-space: nowrap; }
 select {
@@ -167,7 +170,10 @@ const yearPicker = document.querySelector('#years');
 const monthHeading = document.querySelector('#month-heading');
 const monthEmpty = document.querySelector('#month-empty');
 const assignments = new Map(
-  entries.map((entry) => [entry.normalized_title, entry.suggested_category || ''])
+  entries.map((entry) => [entry.event_key, entry.suggested_category || ''])
+);
+const excluded = new Set(
+  entries.filter((entry) => entry.excluded).map((entry) => entry.event_key)
 );
 const monthNames = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -200,7 +206,7 @@ function entriesForMonth(month) {
       const leftStart = left.monthOccurrences[0].sort;
       const rightStart = right.monthOccurrences[0].sort;
       return leftStart.localeCompare(rightStart) ||
-        left.normalized_title.localeCompare(right.normalized_title);
+        left.event_key.localeCompare(right.event_key);
     });
 }
 
@@ -214,12 +220,16 @@ function renderMonth(month) {
 
   for (const entry of monthEntries) {
   const row = document.createElement('tr');
+  const isExcluded = excluded.has(entry.event_key);
+  row.classList.toggle('excluded-row', isExcluded);
   const title = document.createElement('td');
   title.className = 'title';
   title.textContent = entry.title;
 
   const status = document.createElement('small');
-  if (entry.source === 'rule') {
+  if (isExcluded) {
+    status.textContent = 'Excluded from analysis';
+  } else if (entry.source === 'rule') {
     status.textContent = `Suggested: ${entry.suggested_label} (rule)`;
   } else if (entry.source === 'override') {
     status.textContent = 'Current manual override';
@@ -246,10 +256,36 @@ function renderMonth(month) {
   const series = document.createElement('td');
   series.textContent = entry.recurring ? 'Yes' : 'No';
 
+  const excludeCell = document.createElement('td');
+  const excludeCheckbox = document.createElement('input');
+  excludeCheckbox.type = 'checkbox';
+  excludeCheckbox.className = 'exclude-control';
+  excludeCheckbox.checked = isExcluded;
+  excludeCheckbox.setAttribute('aria-label', `Exclude ${entry.title} from analysis`);
+  excludeCheckbox.addEventListener('change', () => {
+    if (excludeCheckbox.checked) excluded.add(entry.event_key);
+    else excluded.delete(entry.event_key);
+    select.disabled = excludeCheckbox.checked;
+    row.classList.toggle('excluded-row', excludeCheckbox.checked);
+    status.textContent = excludeCheckbox.checked
+      ? 'Excluded from analysis'
+      : entry.source === 'rule'
+        ? `Suggested: ${entry.suggested_label} (rule)`
+        : entry.source === 'override'
+          ? 'Current manual override'
+          : entry.suggested_category
+            ? 'Previously assigned category'
+            : 'Needs a category';
+    renderMonthCards(activeYear);
+    updateProgress();
+  });
+  excludeCell.append(excludeCheckbox);
+
   const categoryCell = document.createElement('td');
   const select = document.createElement('select');
-  select.dataset.title = entry.normalized_title;
+  select.dataset.eventKey = entry.event_key;
   select.setAttribute('aria-label', `Category for ${entry.title}`);
+  select.disabled = isExcluded;
   const blank = document.createElement('option');
   blank.value = '';
   blank.textContent = 'Choose category…';
@@ -259,18 +295,18 @@ function renderMonth(month) {
     const option = document.createElement('option');
     option.value = category.value;
     option.textContent = category.label;
-    option.selected = assignments.get(entry.normalized_title) === category.value;
+    option.selected = assignments.get(entry.event_key) === category.value;
     select.append(option);
   }
-  select.value = assignments.get(entry.normalized_title) || '';
+  select.value = assignments.get(entry.event_key) || '';
   select.addEventListener('change', () => {
-    assignments.set(entry.normalized_title, select.value);
+    assignments.set(entry.event_key, select.value);
     renderMonthCards(activeYear);
     updateProgress();
   });
 
   categoryCell.append(select);
-  row.append(title, dates, average, series, categoryCell);
+  row.append(title, dates, average, series, excludeCell, categoryCell);
   tbody.append(row);
   }
 }
@@ -282,7 +318,9 @@ function renderMonthCards(year) {
     const month = `${year}-${String(monthNumber).padStart(2, '0')}`;
     const monthEntries = entriesForMonth(month);
     const reviewed = monthEntries.filter(
-      (entry) => assignments.get(entry.normalized_title)
+      (entry) =>
+        assignments.get(entry.event_key) ||
+        excluded.has(entry.event_key)
     ).length;
     const button = document.createElement('button');
     button.type = 'button';
@@ -292,7 +330,7 @@ function renderMonthCards(year) {
     name.textContent = monthNames[monthNumber - 1];
     const count = document.createElement('span');
     count.textContent = monthEntries.length
-      ? `${reviewed} of ${monthEntries.length} event types categorized`
+      ? `${reviewed} of ${monthEntries.length} event types processed`
       : 'No event types';
     button.append(name, count);
     button.addEventListener('click', () => {
@@ -304,9 +342,13 @@ function renderMonthCards(year) {
 }
 
 function updateProgress() {
-  const categorized = [...assignments.values()].filter(Boolean).length;
+  const processed = entries.filter(
+    (entry) =>
+      assignments.get(entry.event_key) ||
+      excluded.has(entry.event_key)
+  ).length;
   document.querySelector('#progress').textContent =
-    `${categorized} of ${entries.length} event types have a category`;
+    `${processed} of ${entries.length} event types processed or excluded`;
 }
 
 for (const year of years) {
@@ -346,11 +388,22 @@ updateProgress();
 
 document.querySelector('#download').addEventListener('click', () => {
   const quote = (value) => `"${String(value).replaceAll('"', '""')}"`;
-  const reviewed = [...assignments.entries()].filter(([, category]) => category);
-  const rows = reviewed
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([title, category]) => `${quote(title)},${quote(category)}`);
-  const csv = ['title,category', ...rows].join('\\r\\n');
+  const rows = entries
+    .filter((entry) =>
+      assignments.get(entry.event_key) ||
+      excluded.has(entry.event_key)
+    )
+    .sort((left, right) =>
+      left.event_key.localeCompare(right.event_key)
+    )
+    .map((entry) => {
+      const eventKey = quote(entry.event_key);
+      const title = quote(entry.title);
+      const category = quote(assignments.get(entry.event_key) || '');
+      const isExcluded = excluded.has(entry.event_key);
+      return `${eventKey},${title},${category},${isExcluded}`;
+    });
+  const csv = ['event_key,title,category,exclude', ...rows].join('\\r\\n');
   const blob = new Blob([csv], {type: 'text/csv;charset=utf-8'});
   const link = document.createElement('a');
   link.href = URL.createObjectURL(blob);
@@ -358,7 +411,7 @@ document.querySelector('#download').addEventListener('click', () => {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   document.querySelector('#progress').textContent =
-    `${reviewed.length} category assignments downloaded. ` +
+    `${rows.length} category/exclusion decisions downloaded. ` +
     'Use this file with --overrides.';
 });
 """
@@ -388,9 +441,9 @@ def _triage_entry(
 ) -> dict[str, Any]:
     representative = title_group[0]
     category, source = assign_category(
-        representative.title,
+        representative,
         options.rules,
-        options.overrides,
+        options.overrides.categories,
         options.categories,
     )
     durations = [
@@ -401,6 +454,7 @@ def _triage_entry(
     average_minutes = round(sum(durations) / len(durations)) if durations else 0
     return {
         "title": representative.title,
+        "event_key": representative.override_key,
         "normalized_title": normalized_title,
         "datetimes": [
             _event_datetime(event, options.zone)
@@ -415,6 +469,8 @@ def _triage_entry(
         "all_day": all(event.all_day for event in title_group),
         "suggested_category": category,
         "suggested_label": display_category(category) if category else None,
+        "excluded": representative.override_key
+        in options.overrides.excluded_keys,
         "source": source,
     }
 
@@ -422,7 +478,7 @@ def _triage_entry(
 def _triage_payload(
     events: list[CalendarEvent],
     config: dict[str, Any],
-    overrides: dict[str, str],
+    overrides: CategoryOverrides,
 ) -> dict[str, Any]:
     zone = ZoneInfo(config.get("timezone", "Australia/Sydney"))
     date_from = config.get("date_from")
@@ -433,10 +489,10 @@ def _triage_payload(
         date.fromisoformat(date_from) if date_from else None,
         date.fromisoformat(date_to) if date_to else None,
     )
-    title_groups: dict[str, list[CalendarEvent]] = defaultdict(list)
+    event_groups: dict[str, list[CalendarEvent]] = defaultdict(list)
     for event in events:
         if event.status != "cancelled" and event.end >= event.start:
-            title_groups[normalize_title(event.title)].append(event)
+            event_groups[event.override_key].append(event)
 
     options = _TriageOptions(
         zone=zone,
@@ -445,8 +501,8 @@ def _triage_payload(
         categories=set(config["shared_categories"]) | {"misc"},
     )
     entries = [
-        _triage_entry(group, title, options)
-        for title, group in sorted(title_groups.items())
+        _triage_entry(group, normalize_title(group[0].title), options)
+        for _event_key, group in sorted(event_groups.items())
     ]
     entries.sort(key=lambda entry: entry["occurrences"][0]["sort"])
     month_keys = _month_keys(config, entries)
@@ -492,10 +548,12 @@ def _month_keys(
 def render_triage_html(
     events: list[CalendarEvent],
     config: dict[str, Any],
-    overrides: dict[str, str] | None = None,
+    overrides: CategoryOverrides | None = None,
 ) -> str:
     """Build an interactive local review page containing raw event titles."""
-    payload = _triage_payload(events, config, overrides or {})
+    if overrides is None:
+        overrides = CategoryOverrides({}, frozenset())
+    payload = _triage_payload(events, config, overrides)
     safe_data = (
         json.dumps(payload, ensure_ascii=False)
         .replace("<", "\\u003c")
@@ -543,7 +601,7 @@ def render_triage_html(
         '<div class="table-wrap"><table>',
         "<thead><tr><th>Event title</th><th>When</th>",
         "<th>Average duration</th><th>Series</th>"
-        "<th>Category</th></tr></thead>",
+        "<th>Exclude</th><th>Category</th></tr></thead>",
         '<tbody id="rows"></tbody></table>',
         '<div class="month-empty" id="month-empty" hidden>',
         "No events in this selected period.</div></div>",
@@ -559,7 +617,7 @@ def render_triage_html(
 def write_triage_html(
     events: list[CalendarEvent],
     config: dict[str, Any],
-    overrides: dict[str, str],
+    overrides: CategoryOverrides,
     path: Path,
 ) -> Path:
     """Write the private category review page to disk."""

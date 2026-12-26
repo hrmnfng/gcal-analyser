@@ -5,8 +5,19 @@ from __future__ import annotations
 import csv
 import re
 import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from gcal_analyser.models import CalendarEvent
+
+
+@dataclass(frozen=True, slots=True)
+class CategoryOverrides:
+    """Manual category assignments and event-identity exclusions."""
+
+    categories: dict[str, str]
+    excluded_keys: frozenset[str]
 
 
 def normalize_title(title: str) -> str:
@@ -36,37 +47,69 @@ def load_config(path: Path) -> dict[str, Any]:
     return config
 
 
-def load_overrides(path: Path | None, categories: set[str]) -> dict[str, str]:
-    """Load title-to-category overrides, validating configured categories."""
+def load_overrides(
+    path: Path | None,
+    categories: set[str],
+) -> CategoryOverrides:
+    """Load manual category assignments and exclusions from a CSV file."""
     if path is None or not path.exists():
-        return {}
+        return CategoryOverrides(categories={}, excluded_keys=frozenset())
     overrides: dict[str, str] = {}
+    excluded_keys: set[str] = set()
     with path.open(newline="", encoding="utf-8-sig") as stream:
         for row in csv.DictReader(
             line for line in stream if not line.lstrip().startswith("#")
         ):
-            title = normalize_title(row.get("title", ""))
+            event_key = row.get("event_key", "").strip()
+            title = row.get("title", "").strip()
             category = row.get("category", "").strip()
-            if not title or not category:
+            exclude_value = row.get("exclude", "").strip().casefold()
+            if exclude_value not in {
+                "",
+                "true",
+                "false",
+                "1",
+                "0",
+                "yes",
+                "no",
+            }:
+                raise ValueError(
+                    f"Invalid exclude value {exclude_value!r} in categories CSV"
+                )
+            if not event_key:
+                if title and (category or exclude_value):
+                    raise ValueError(
+                        "Category overrides must use event_key, not title. "
+                        "Regenerate this CSV from triage so same-title events "
+                        "remain independent."
+                    )
                 continue
-            if category not in categories:
+            if category and category not in categories:
                 raise ValueError(
                     f"Override category {category!r} is not configured"
                 )
-            overrides[title] = category
-    return overrides
+            if category:
+                overrides[event_key] = category
+            if exclude_value in {"true", "1", "yes"}:
+                excluded_keys.add(event_key)
+            else:
+                excluded_keys.discard(event_key)
+    return CategoryOverrides(
+        categories=overrides,
+        excluded_keys=frozenset(excluded_keys),
+    )
 
 
 def assign_category(
-    title: str,
+    event: CalendarEvent,
     rules: dict[str, list[str]],
     overrides: dict[str, str],
     categories: set[str],
 ) -> tuple[str | None, str]:
-    """Choose an explicit override before applying deterministic title rules."""
-    normalized = normalize_title(title)
-    if normalized in overrides:
-        return overrides[normalized], "override"
+    """Apply an identity-specific override, then deterministic title rules."""
+    if event.override_key in overrides:
+        return overrides[event.override_key], "override"
+    normalized = normalize_title(event.title)
     for category, keywords in rules.items():
         if category not in categories:
             continue

@@ -9,6 +9,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from gcal_analyser.categorize import (
+    CategoryOverrides,
     assign_category,
     display_category,
     normalize_title,
@@ -85,15 +86,19 @@ def _filter_to_date_range(
 def build_summary(
     events: list[CalendarEvent],
     config: dict[str, Any],
-    overrides: dict[str, str] | None = None,
+    overrides: CategoryOverrides | dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Aggregate filtered events into a privacy-safe summary contract."""
-    # The counters stay together so category/count/hour totals use identical
-    # event inclusion rules throughout this aggregation.
-    # pylint: disable=too-many-locals
+    # Keep correlated totals in one pass so they share inclusion rules.
+    # pylint: disable=too-many-locals,too-many-statements
     categories = set(config["shared_categories"]) | {"misc"}
     rules = config.get("category_rules", {})
-    overrides = overrides or {}
+    if isinstance(overrides, CategoryOverrides):
+        category_overrides = overrides.categories
+        excluded_keys = overrides.excluded_keys
+    else:
+        category_overrides = overrides or {}
+        excluded_keys = frozenset()
     try:
         target_zone = ZoneInfo(config.get("timezone", "Australia/Sydney"))
     except ZoneInfoNotFoundError as exc:
@@ -113,10 +118,18 @@ def build_summary(
     ranged_events = _filter_to_date_range(
         events, target_zone, date_from, date_to
     )
+    excluded_event_count = sum(
+        event.override_key in excluded_keys
+        and event.status != "cancelled"
+        and event.end >= event.start
+        for event in ranged_events
+    )
     active_events = [
         event
         for event in ranged_events
-        if event.status != "cancelled" and event.end >= event.start
+        if event.status != "cancelled"
+        and event.end >= event.start
+        and event.override_key not in excluded_keys
     ]
     category_minutes: Counter[str] = Counter()
     category_event_counts: Counter[str] = Counter()
@@ -127,7 +140,7 @@ def build_summary(
     day_counts: Counter[str] = Counter()
     for event in active_events:
         category, _source = assign_category(
-            event.title, rules, overrides, categories
+            event, rules, category_overrides, categories
         )
         category_event_counts[category or "Uncategorized"] += 1
         title_counts[
@@ -209,6 +222,7 @@ def build_summary(
         "date_from": date_from.isoformat() if date_from else None,
         "date_to": date_to.isoformat() if date_to else None,
         "event_count": len(active_events),
+        "excluded_event_count": excluded_event_count,
         "timed_event_count": timed_count,
         "all_day_event_count": all_day_count,
         "timed_event_hours": round(total_timed_minutes / 60, 2),

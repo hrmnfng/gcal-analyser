@@ -245,6 +245,9 @@ def render_html(summary: dict[str, Any]) -> str:
         '<div class="card"><div class="metric">'
         f"{int(summary.get('overlap_pair_count', 0)):,}</div>"
         '<div class="metric-label">overlapping event pairs</div></div>',
+        '<div class="card"><div class="metric">'
+        f"{int(summary.get('excluded_event_count', 0)):,}</div>"
+        '<div class="metric-label">events excluded in triage</div></div>',
         "</section>",
         '<section class="grid">',
         '<article class="card"><h2>Where your calendar went</h2>',
