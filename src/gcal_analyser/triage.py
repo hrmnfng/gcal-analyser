@@ -68,8 +68,15 @@ p { color: var(--mist); }
   background: #CCCCFF18;
   color: var(--lavender);
 }
-.toolbar { display: flex; gap: 16px; flex-wrap: wrap; margin: 24px 0; }
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  margin: 24px 0;
+}
 button {
+  flex-shrink: 0;
   padding: 12px 20px;
   border: 0;
   border-radius: 999px;

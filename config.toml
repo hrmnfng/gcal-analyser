@@ -1,5 +1,5 @@
 timezone = "Australia/Sydney"
-friend = "default"
+friend = "you"
 fragmented_day_event_threshold = 8
 
 shared_categories = ["relationships", "friends", "family", "health", "career", "self-care"]

@@ -237,7 +237,7 @@ def render_html(summary: dict[str, Any]) -> str:
     period = ""
     if date_from or date_to:
         period = (
-            f" · {html.escape(str(date_from or 'start'))}"
+            f" from {html.escape(str(date_from or 'start'))}"
             f" to {html.escape(str(date_to or 'present'))}"
         )
 
@@ -255,8 +255,8 @@ def render_html(summary: dict[str, Any]) -> str:
         '<div class="eyebrow">Your year, by the hours</div>',
         "<h1>Calendar<br>in color.</h1>",
         '<p class="lede">A private look back for '
-        f"<strong>{friend}</strong>{period}. Generated locally; "
-        "event details are included for this local report.</p>",
+        f"<strong>{friend}</strong>{period}.<br>"
+        "Generated locally; event details are included for this local report.</p>",
         '<section class="grid" aria-label="Calendar highlights">',
         '<div class="card"><div class="metric">'
         f"{int(summary.get('event_count', 0)):,}</div>"
