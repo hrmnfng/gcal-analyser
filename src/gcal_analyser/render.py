@@ -67,9 +67,9 @@ h1 {
 }
 .metric-label { margin-top: 12px; color: var(--muted); }
 h2 { margin: 0 0 20px; font-size: 1.75rem; letter-spacing: -.04em; }
-.category-list, .receipt-list, .notes { padding: 0; list-style: none; }
+.category-list, .notes { padding: 0; list-style: none; }
 .category { margin: 16px 0; }
-.category-label, .receipt-list li {
+.category-label {
   display: flex;
   justify-content: space-between;
   gap: 12px;
@@ -87,7 +87,11 @@ h2 { margin: 0 0 20px; font-size: 1.75rem; letter-spacing: -.04em; }
   border-radius: 99px;
   background: linear-gradient(90deg, #A3A3CC, #CCCCFF);
 }
-.receipt-list li { padding: 12px 0; border-bottom: 1px solid #CCCCFF24; }
+.event-details { margin-top: 10px; color: var(--muted); }
+.event-details summary { cursor: pointer; }
+.event-list { margin: 8px 0; padding-left: 20px; }
+.event-list li { margin: 8px 0; }
+.event-title { color: var(--ink); }
 .warning { color: var(--lavender); }
 .notes { color: var(--muted); font-size: .9rem; }
 footer { padding-top: 24px; color: var(--muted); font-size: .85rem; }
@@ -147,7 +151,9 @@ document.querySelectorAll('.view-toggle button').forEach((button) => {
           : '',
       ].filter(Boolean).join(' ');
       row.querySelector('.category-value').textContent =
-        view === 'minutes' ? duration : `${value.toLocaleString()} events`;
+        view === 'minutes'
+          ? duration
+          : `${value.toLocaleString()} event${value === 1 ? '' : 's'}`;
       row.querySelector('.track span').style.width =
         `${Math.min(100, value / max * 100)}%`;
     });
@@ -169,7 +175,7 @@ def format_duration(minutes: int | float) -> str:
 
 
 def render_html(summary: dict[str, Any]) -> str:
-    """Render the redacted summary as a self-contained HTML report."""
+    """Render the local summary with event details in each category."""
     # Keep markup and metadata together for a stable report export.
     # pylint: disable=too-many-locals
     categories = summary.get("categories", [])
@@ -179,27 +185,46 @@ def render_html(summary: dict[str, Any]) -> str:
     category_rows = []
     for row in categories:
         count = int(row.get("count", 0))
+        event_label = "event" if count == 1 else "events"
         width = min(100, count / max_count * 100)
+        event_rows = []
+        for event in row.get("events", []):
+            duration = (
+                "All day"
+                if event.get("all_day")
+                else format_duration(event.get("duration_minutes") or 0)
+            )
+            recurrence = " · recurring" if event.get("recurring") else ""
+            guests = event.get("attendees", [])
+            guest_details = ""
+            if guests:
+                guest_names = ", ".join(
+                    html.escape(str(guest)) for guest in guests
+                )
+                guest_details = f"<br><span>Guests: {guest_names}</span>"
+            event_rows.append(
+                '<li><span class="event-title">'
+                f"{html.escape(str(event.get('title', '(untitled)')))}</span>"
+                f"<br><span>{html.escape(str(event.get('when', '')))}"
+                f" · {html.escape(duration)}{recurrence}</span>"
+                f"{guest_details}</li>"
+            )
+        event_details = (
+            '<details class="event-details"><summary>'
+            f"Show {len(event_rows)} {event_label}</summary>"
+            f"<ul class=\"event-list\">{''.join(event_rows)}</ul></details>"
+        )
         category_rows.append(
             f'<li class="category" data-count="{count}" '
             f'data-minutes="{int(row.get("minutes", 0))}">'
             '<div class="category-label">'
             f'<span>{html.escape(str(row["name"]))}</span>'
-            f'<strong class="category-value">{count:,} events</strong>'
+            f'<strong class="category-value">{count:,} {event_label}</strong>'
             '</div><div class="track">'
             f'<span style="width:{width:.1f}%"></span>'
-            "</div></li>"
+            f"</div>{event_details}</li>"
         )
     category_html = "\n".join(category_rows)
-
-    receipt_rows = [
-        "<li>"
-        f"<span>{html.escape(str(item['label']))}</span>"
-        f"<strong>{int(item['count'])} events</strong></li>"
-        for item in summary.get("top_recurring", [])
-    ]
-    if not receipt_rows:
-        receipt_rows.append("<li>No recurring patterns to show.</li>")
     notes_html = "".join(
         f"<li>{html.escape(str(note))}</li>"
         for note in summary.get("notes", [])
@@ -231,7 +256,7 @@ def render_html(summary: dict[str, Any]) -> str:
         "<h1>Calendar<br>in color.</h1>",
         '<p class="lede">A private look back for '
         f"<strong>{friend}</strong>{period}. Generated locally; "
-        "no event titles or guest details are included.</p>",
+        "event details are included for this local report.</p>",
         '<section class="grid" aria-label="Calendar highlights">',
         '<div class="card"><div class="metric">'
         f"{int(summary.get('event_count', 0)):,}</div>"
@@ -262,11 +287,7 @@ def render_html(summary: dict[str, Any]) -> str:
         f"{int(summary.get('uncategorized_event_count', 0))} events · "
         f"{format_duration(summary.get('uncategorized_event_minutes', 0))}"
         "</p></article>",
-        '<article class="card"><h2>Your repeat appearances</h2>',
-        f'<ul class="receipt-list">{"".join(receipt_rows)}</ul>',
-        '<p class="metric-label">'
-        "Titles are intentionally hidden in this export."
-        "</p></article></section>",
+        "</section>",
         '<section class="card"><h2>How to read this</h2>',
         f'<ul class="notes">{notes_html}</ul>',
         '<p class="metric-label">Timezone: '

@@ -159,7 +159,7 @@ option { background: var(--indigo); color: var(--white); }
 @media (max-width: 460px) {
   .month-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-"""
+git"""
 
 
 class _ReviewHTTPServer(HTTPServer):
@@ -315,6 +315,9 @@ def _triage_entry(
         if event.duration_minutes is not None
     ]
     average_minutes = round(sum(durations) / len(durations)) if durations else 0
+    explicitly_excluded = (
+        representative.override_key in options.overrides.excluded_keys
+    )
     return {
         "title": representative.title,
         "event_key": representative.override_key,
@@ -332,8 +335,8 @@ def _triage_entry(
         "all_day": all(event.all_day for event in title_group),
         "suggested_category": category,
         "suggested_label": display_category(category) if category else None,
-        "excluded": representative.override_key
-        in options.overrides.excluded_keys,
+        "initial_category": "" if explicitly_excluded else category,
+        "excluded": False,
         "source": source,
     }
 
@@ -449,9 +452,9 @@ def render_triage_html(
         '<div class="eyebrow">Manual review</div>',
         "<h1>Give your events<br>a category.</h1>",
         "<p><strong>Auto rules</strong> produce preselected category "
-        "suggestions. Confirm or change them here; unclassified events are "
-        "excluded by default. Your reviewed choices are saved before the "
-        "summary is generated.</p>",
+        "suggestions. Confirm or change them here; unmatched events stay in "
+        "Choose category with Exclude unchecked and are omitted if left blank. "
+        "Your reviewed choices are saved before summary generation.</p>",
         "<p>Every event type is shown, including ones already assigned by "
         "rules or overrides. Choose a month to review its events "
         "in date order.</p>",

@@ -89,6 +89,52 @@ def test_uncategorized_events_are_excluded_from_summary_by_default() -> None:
     assert summary["timed_event_minutes"] == 0
 
 
+def test_category_breakdown_contains_every_included_event_and_guest() -> None:
+    events = [
+        CalendarEvent.from_google(
+            {
+                "id": "meeting-one",
+                "summary": "Team <meeting>",
+                "start": {"dateTime": "2026-05-01T09:00:00Z"},
+                "end": {"dateTime": "2026-05-01T10:00:00Z"},
+                "attendees": [
+                    {"displayName": "Alex & Sam", "email": "a@example.com"},
+                    {"email": "guest@example.com"},
+                ],
+            }
+        ),
+        event(
+            "Planning meeting", "2026-05-02T09:00:00Z", "2026-05-02T10:00:00Z"
+        ),
+    ]
+    summary = build_summary(events, CONFIG)
+    career = next(
+        row for row in summary["categories"] if row["name"] == "Career"
+    )
+    assert len(career["events"]) == career["count"] == 2
+    assert career["events"][0]["attendees"] == [
+        "Alex & Sam <a@example.com>",
+        "guest@example.com",
+    ]
+    page = render_html(summary)
+    assert "Team &lt;meeting&gt;" in page
+    assert "Alex &amp; Sam" in page
+    assert "guest@example.com" in page
+    assert "Planning meeting" in page
+    assert "Show 2 events" in page
+    assert page.index("Team &lt;meeting&gt;") < page.index("Planning meeting")
+
+
+def test_synthetic_triage_fixture_imports_guest_and_unmatched_event() -> None:
+    fixture = Path(__file__).parent / "fixtures" / "triage_smoke.json"
+    events = import_events(fixture)
+    assert len(events) == 2
+    assert events[0].attendees == ("Example Guest <guest@example.com>",)
+    summary = build_summary(events, CONFIG)
+    assert summary["event_count"] == 1
+    assert summary["excluded_event_count"] == 1
+
+
 def test_override_takes_precedence_over_rules(tmp_path: Path) -> None:
     path = tmp_path / "overrides.csv"
     path.write_text(
@@ -177,7 +223,7 @@ def test_config_defaults_to_sydney_and_google_year_bounds_use_that_timezone(
     )
 
 
-def test_html_and_summary_do_not_expose_event_titles() -> None:
+def test_html_and_summary_show_local_event_titles_and_guests() -> None:
     private_title = "Secret oncology appointment"
     recurring = CalendarEvent.from_dict(
         {
@@ -185,6 +231,7 @@ def test_html_and_summary_do_not_expose_event_titles() -> None:
             "start": "2026-05-01T09:00:00Z",
             "end": "2026-05-01T10:00:00Z",
             "recurring_event_id": "private-series-id",
+            "attendees": ["Alex <alex@example.com>"],
         }
     )
     config = {
@@ -197,9 +244,10 @@ def test_html_and_summary_do_not_expose_event_titles() -> None:
     summary = build_summary([recurring], config)
     serialized = json.dumps(summary)
     html = render_html(summary)
-    assert private_title not in serialized
-    assert private_title not in html
-    assert "Event type 1" in html
+    assert private_title in serialized
+    assert private_title in html
+    assert "Alex &lt;alex@example.com&gt;" in html
+    assert "Event type 1" not in html
     assert 'data-view="count" aria-pressed="true"' in html
     assert 'data-view="minutes" aria-pressed="false"' in html
     assert 'data-count="1" data-minutes="60"' in html
@@ -238,6 +286,10 @@ def test_triage_javascript_is_a_separate_asset() -> None:
     assert "select.disabled = isExcluded" in script
     assert "select.disabled = excludeCheckbox.checked" in script
     assert "fetch('/complete'" in script
+    assert "const excluded = new Set();" in script
+    assert ".filter((entry) => !entry.suggested_category)" not in script
+    assert "const finalExcluded = new Set" in script
+    assert ".filter((entry) => !assignments.get(entry.event_key))" in script
 
 
 def test_triage_entries_are_time_ordered_and_keep_rule_assigned_items() -> None:
@@ -412,11 +464,10 @@ def test_triage_keeps_excluded_titles_visible_and_marks_csv_state(
         }
     )
     page = render_triage_html([item], CONFIG, overrides)
-    assert '"title": "Planning meeting"' in page
-    assert '"excluded": true' in page
-    assert "Exclude ${entry.title} from analysis" not in page
+    assert "Planning meeting" in page
+    assert '"excluded": false' in page
+    assert '"initial_category": ""' in page
     assert "Proceed to summary analysis" in page
-    assert 'src="/triage.js"' in page
 
 
 def test_title_keyed_override_csv_is_rejected_with_migration_guidance(
@@ -458,12 +509,15 @@ def test_recurring_series_shares_one_identity_key() -> None:
 
 
 def test_ics_import_and_cli_end_to_end(tmp_path: Path, monkeypatch) -> None:
+    # Keep the mock browser, import fixture and report checks in one workflow.
+    # pylint: disable=too-many-locals,too-many-statements
     opened_pages: list[str] = []
     ics = tmp_path / "calendar.ics"
     ics.write_text(
         "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\n"
         "UID:evt-1\nSUMMARY:Project meeting\n"
         "DTSTART:20260501T090000Z\nDTEND:20260501T100000Z\n"
+        "ATTENDEE;CN=Example Guest:mailto:guest@example.com\n"
         "END:VEVENT\nBEGIN:VEVENT\n"
         "UID:evt-2\nSUMMARY:Unmatched one-off\n"
         "DTSTART:20260502T110000Z\nDTEND:20260502T120000Z\n"
@@ -479,6 +533,7 @@ def test_ics_import_and_cli_end_to_end(tmp_path: Path, monkeypatch) -> None:
         item for item in imported if item.title == "Unmatched one-off"
     )
     assert project_event.duration_minutes == 60
+    assert project_event.attendees == ("Example Guest <guest@example.com>",)
     assert unmatched_event.duration_minutes == 60
 
     def submit_triage(url: str) -> bool:
@@ -507,7 +562,13 @@ def test_ics_import_and_cli_end_to_end(tmp_path: Path, monkeypatch) -> None:
             assert response.status == 200
         return True
 
-    monkeypatch.setattr("gcal_analyser.triage.webbrowser.open", submit_triage)
+    def open_page(url: str) -> bool:
+        if url.startswith("http://127.0.0.1:"):
+            return submit_triage(url)
+        opened_pages.append(url)
+        return True
+
+    monkeypatch.setattr("gcal_analyser.triage.webbrowser.open", open_page)
 
     config = tmp_path / "config.toml"
     config.write_text(
@@ -547,7 +608,10 @@ def test_ics_import_and_cli_end_to_end(tmp_path: Path, monkeypatch) -> None:
     assert friends["count"] == 1
     assert summary["date_from"] == "2026-01-01"
     assert summary["date_to"] == "2026-12-31"
-    assert "Project meeting" not in (output / "wrapped.html").read_text(
+    assert "Project meeting" in (output / "wrapped.html").read_text(
+        encoding="utf-8"
+    )
+    assert "Example Guest" in (output / "wrapped.html").read_text(
         encoding="utf-8"
     )
     assert not (tmp_path / ".gcal-analyser").exists()
@@ -557,7 +621,9 @@ def test_ics_import_and_cli_end_to_end(tmp_path: Path, monkeypatch) -> None:
     assert "event_key,title,category,exclude" in persisted
     assert project_event.override_key in persisted
     assert ",friends,false" in persisted
-    assert len(opened_pages) == 1
+    assert len(opened_pages) == 2
+    assert opened_pages[0].startswith("http://127.0.0.1:")
+    assert opened_pages[1].endswith("/wrapped.html")
 
     no_triage_output = tmp_path / "without-triage"
     assert (
@@ -580,7 +646,8 @@ def test_ics_import_and_cli_end_to_end(tmp_path: Path, monkeypatch) -> None:
         == 0
     )
     assert not (no_triage_output / "triage.html").exists()
-    assert len(opened_pages) == 1
+    assert len(opened_pages) == 3
+    assert opened_pages[2].endswith("/wrapped.html")
 
 
 def test_google_shaped_json_import_preserves_recurring_series(

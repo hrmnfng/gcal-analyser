@@ -1,0 +1,17 @@
+{
+  "events": [
+    {
+      "id": "ui-smoke-meeting",
+      "summary": "Team meeting",
+      "start": {"dateTime": "2026-01-15T10:00:00+11:00"},
+      "end": {"dateTime": "2026-01-15T11:00:00+11:00"},
+      "attendees": [{"displayName": "Example Guest", "email": "guest@example.com"}]
+    },
+    {
+      "id": "ui-smoke-uncategorized",
+      "summary": "Unmatched appointment",
+      "start": {"dateTime": "2026-01-16T10:00:00+11:00"},
+      "end": {"dateTime": "2026-01-16T11:00:00+11:00"}
+    }
+  ]
+}

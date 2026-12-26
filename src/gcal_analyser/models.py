@@ -32,9 +32,21 @@ def parse_datetime(value: Any) -> tuple[datetime, bool]:
     return parsed.astimezone(timezone.utc), False
 
 
+def _google_attendee_name(attendee: dict[str, Any]) -> str:
+    """Return the available display name and email for a Google attendee."""
+    name = str(attendee.get("displayName") or "").strip()
+    email = str(attendee.get("email") or "").strip()
+    if name and email and name.casefold() != email.casefold():
+        return f"{name} <{email}>"
+    return name or email
+
+
 @dataclass(frozen=True, slots=True)
 class CalendarEvent:
     """A normalized calendar event with UTC timestamps and source metadata."""
+
+    # Calendar event metadata is a cohesive source record, including guests.
+    # pylint: disable=too-many-instance-attributes
 
     id: str
     title: str
@@ -43,6 +55,7 @@ class CalendarEvent:
     all_day: bool = False
     recurring_event_id: str | None = None
     status: str = "confirmed"
+    attendees: tuple[str, ...] = ()
 
     @property
     def duration_minutes(self) -> float | None:
@@ -93,6 +106,7 @@ class CalendarEvent:
                 else None
             ),
             status=str(data.get("status", "confirmed")).lower(),
+            attendees=tuple(str(item) for item in data.get("attendees", ())),
         )
 
     @classmethod
@@ -117,4 +131,10 @@ class CalendarEvent:
             all_day=start_all_day or end_all_day,
             recurring_event_id=item.get("recurringEventId"),
             status=str(item.get("status", "confirmed")).lower(),
+            attendees=tuple(
+                _google_attendee_name(attendee)
+                for attendee in item.get("attendees", [])
+                if isinstance(attendee, dict)
+                and (attendee.get("displayName") or attendee.get("email"))
+            ),
         )

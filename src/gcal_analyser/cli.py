@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import webbrowser
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -209,6 +210,7 @@ def _run_analysis(args: argparse.Namespace) -> int:
         )
     summary = build_summary(events, config, overrides)
     summary_path, html_path = write_summary(summary, args.output_dir)
+    webbrowser.open(html_path.resolve().as_uri())
     print(
         json.dumps(
             {

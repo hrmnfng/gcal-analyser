@@ -26,6 +26,24 @@ def _read_json_events(path: Path) -> list[CalendarEvent]:
     ]
 
 
+def _ics_attendees(component: Any) -> list[str]:
+    """Return available display names and addresses from ICS attendees."""
+    properties = component.get("attendee", [])
+    if not isinstance(properties, list):
+        properties = [properties]
+    attendees = []
+    for attendee in properties:
+        address = str(attendee)
+        if address.lower().startswith("mailto:"):
+            address = address[7:]
+        name = str(attendee.params.get("CN") or "").strip()
+        if name and address and name.casefold() != address.casefold():
+            attendees.append(f"{name} <{address}>")
+        else:
+            attendees.append(name or address)
+    return attendees
+
+
 def _read_ics_events(path: Path) -> list[CalendarEvent]:
     calendar = Calendar.from_ical(path.read_bytes())
     events: list[CalendarEvent] = []
@@ -59,6 +77,7 @@ def _read_ics_events(path: Path) -> list[CalendarEvent]:
             if is_series and recurring_id
             else None,
             "status": str(component.get("status", "confirmed")),
+            "attendees": _ics_attendees(component),
         }
         events.append(CalendarEvent.from_dict(item))
     return events

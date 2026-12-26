@@ -1,8 +1,8 @@
-"""Privacy-aware calendar analytics and summary JSON contract."""
+"""Calendar analytics and the local summary JSON contract."""
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
@@ -12,7 +12,6 @@ from gcal_analyser.categorize import (
     CategoryOverrides,
     assign_category,
     display_category,
-    normalize_title,
 )
 from gcal_analyser.models import CalendarEvent
 
@@ -88,7 +87,7 @@ def build_summary(
     config: dict[str, Any],
     overrides: CategoryOverrides | dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Aggregate filtered events into a privacy-safe summary contract."""
+    """Aggregate filtered events into the local summary contract."""
     # Keep correlated totals in one pass so they share inclusion rules.
     # pylint: disable=too-many-locals,too-many-statements
     categories = set(config["shared_categories"]) | {"misc"}
@@ -144,21 +143,38 @@ def build_summary(
     ]
     category_minutes: Counter[str] = Counter()
     category_event_counts: Counter[str] = Counter()
-    title_counts: Counter[tuple[str, str | None, bool]] = Counter()
+    category_events: dict[str, list[dict[str, Any]]] = defaultdict(list)
     all_day_count = 0
     uncategorized_count = 0
     timed_count = 0
     day_counts: Counter[str] = Counter()
-    for event in active_events:
+    for event in sorted(active_events, key=lambda item: item.start):
         category = assigned_categories[event.id]
         category_event_counts[category or "Uncategorized"] += 1
-        title_counts[
-            (
-                normalize_title(event.title),
-                event.recurring_event_id,
-                event.all_day,
-            )
-        ] += 1
+        local_start = (
+            event.start
+            if event.all_day
+            else event.start.astimezone(target_zone)
+        )
+        when = (
+            local_start.strftime("%a %d %b %Y")
+            if event.all_day
+            else local_start.strftime("%a %d %b %Y, %H:%M")
+        )
+        category_events[category or "Uncategorized"].append(
+            {
+                "title": event.title,
+                "when": when,
+                "attendees": list(event.attendees),
+                "duration_minutes": (
+                    int(round(event.duration_minutes or 0))
+                    if not event.all_day
+                    else None
+                ),
+                "all_day": event.all_day,
+                "recurring": event.recurring_event_id is not None,
+            }
+        )
         if event.all_day:
             all_day_count += 1
             if category is None:
@@ -199,6 +215,7 @@ def build_summary(
                 if total_for_share
                 else 0
             ),
+            "events": category_events[category],
         }
         for category in sorted(
             all_categories,
@@ -210,15 +227,6 @@ def build_summary(
         )
     ]
 
-    # Receipts are independent of taxonomy; raw titles stay local.
-    top_types = sorted(
-        (item for item in title_counts.items() if item[0][1] is not None),
-        key=lambda item: (-item[1], item[0][0]),
-    )[:5]
-    recurring_receipts = [
-        {"label": f"Event type {index}", "count": count}
-        for index, (_identity, count) in enumerate(top_types, start=1)
-    ]
     threshold = int(config.get("fragmented_day_event_threshold", 8))
     fragmented_days = sorted(
         day for day, count in day_counts.items() if count >= threshold
@@ -247,16 +255,12 @@ def build_summary(
         "categories": category_rows,
         "overlap_pair_count": _count_overlaps(active_events),
         "fragmented_day_count": len(fragmented_days),
-        "top_recurring": recurring_receipts,
         "notes": [
             (
                 "Timed event durations count independently; "
                 "overlaps are flagged, not removed."
             ),
             "All-day events are counted separately from timed durations.",
-            (
-                "Reports omit titles, descriptions, locations, attendee data, "
-                "and exact timestamps."
-            ),
+            "This local report includes event titles, times, and guests.",
         ],
     }

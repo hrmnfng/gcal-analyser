@@ -13,13 +13,9 @@ const monthHeading = document.querySelector('#month-heading');
 const monthEmpty = document.querySelector('#month-empty');
 const changedCategories = new Set();
 const assignments = new Map(
-  entries.map((entry) => [entry.event_key, entry.suggested_category || ''])
+  entries.map((entry) => [entry.event_key, entry.initial_category || ''])
 );
-const excluded = new Set(
-  entries
-    .filter((entry) => entry.excluded || !entry.suggested_category)
-    .map((entry) => entry.event_key)
-);
+const excluded = new Set();
 const monthNames = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December'
@@ -57,9 +53,15 @@ function entriesForMonth(month) {
 
 function statusText(entry) {
   if (excluded.has(entry.event_key)) {
-    return entry.suggested_category
-      ? 'Excluded from analysis'
-      : 'No automatic match · excluded unless assigned';
+    return 'Excluded from analysis';
+  }
+  const selection = assignments.get(entry.event_key);
+  if (!selection) {
+    return 'Choose category… · omitted from summary on proceed';
+  }
+  if (selection !== entry.suggested_category) {
+    const category = categories.find((item) => item.value === selection);
+    return `Manual selection: ${category?.label || selection}`;
   }
   if (entry.source === 'rule') {
     return `Auto rule: ${entry.suggested_label} · confirm or change`;
@@ -67,9 +69,7 @@ function statusText(entry) {
   if (entry.source === 'override') {
     return `Saved manual category: ${entry.suggested_label}`;
   }
-  return entry.suggested_category
-    ? 'Previously assigned category'
-    : 'Needs a category';
+  return 'Category selected';
 }
 
 function renderMonth(month) {
@@ -153,28 +153,16 @@ function renderMonth(month) {
 
     select.addEventListener('change', () => {
       assignments.set(entry.event_key, select.value);
-      if (select.value) {
-        excluded.delete(entry.event_key);
-        excludeCheckbox.checked = false;
-        select.disabled = false;
-      } else {
-        excluded.add(entry.event_key);
-        excludeCheckbox.checked = true;
-        select.disabled = true;
-      }
+      excluded.delete(entry.event_key);
+      excludeCheckbox.checked = false;
+      select.disabled = false;
       if (select.value === (entry.suggested_category || '')) {
         changedCategories.delete(entry.event_key);
       } else {
         changedCategories.add(entry.event_key);
       }
       row.classList.toggle('excluded-row', excludeCheckbox.checked);
-      status.textContent = !select.value
-        ? 'No automatic match · excluded from analysis'
-        : select.value !== entry.suggested_category
-          ? `Manual selection: ${categories.find(
-            (item) => item.value === select.value
-          )?.label}`
-          : statusText(entry);
+      status.textContent = statusText(entry);
       renderMonthCards(activeYear);
       updateProgress();
     });
@@ -261,14 +249,12 @@ updateProgress();
 
 document.querySelector('#proceed').addEventListener('click', async () => {
   const button = document.querySelector('#proceed');
-  const unprocessed = entries.filter((entry) =>
-    !assignments.get(entry.event_key) && !excluded.has(entry.event_key)
-  );
-  if (unprocessed.length) {
-    document.querySelector('#progress').textContent =
-      'Choose a category or exclude each remaining event before proceeding.';
-    return;
-  }
+  const finalExcluded = new Set([
+    ...excluded,
+    ...entries
+      .filter((entry) => !assignments.get(entry.event_key))
+      .map((entry) => entry.event_key),
+  ]);
   button.disabled = true;
   button.textContent = 'Preparing summary…';
   document.querySelector('#progress').textContent =
@@ -279,7 +265,7 @@ document.querySelector('#proceed').addEventListener('click', async () => {
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({
         categories: Object.fromEntries(assignments),
-        excluded: [...excluded],
+        excluded: [...finalExcluded],
         changed: [...changedCategories],
       })
     });
