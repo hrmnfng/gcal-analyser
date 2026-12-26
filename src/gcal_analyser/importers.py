@@ -8,7 +8,7 @@ from typing import Any
 
 from icalendar import Calendar
 
-from .models import CalendarEvent
+from gcal_analyser.models import CalendarEvent
 
 
 def _read_json_events(path: Path) -> list[CalendarEvent]:
@@ -16,8 +16,14 @@ def _read_json_events(path: Path) -> list[CalendarEvent]:
     if isinstance(data, dict):
         data = data.get("events", data.get("items", []))
     if not isinstance(data, list):
-        raise ValueError("JSON input must be an event list or an object with an 'events' array")
-    return [CalendarEvent.from_google(item) for item in data if isinstance(item, dict)]
+        raise ValueError(
+            "JSON input must be an event list or contain an 'events' array"
+        )
+    return [
+        CalendarEvent.from_google(item)
+        for item in data
+        if isinstance(item, dict)
+    ]
 
 
 def _read_ics_events(path: Path) -> list[CalendarEvent]:
@@ -36,15 +42,22 @@ def _read_ics_events(path: Path) -> list[CalendarEvent]:
         else:
             end = start
         recurring_id = component.get("uid")
-        # A UID is a stable series identity; standalone items are grouped by title instead.
-        is_series = component.get("rrule") is not None or component.get("recurrence-id") is not None
+        # A UID identifies a series; standalone events are grouped by title.
+        is_series = (
+            component.get("rrule") is not None
+            or component.get("recurrence-id") is not None
+        )
         item = {
-            "id": str(component.get("uid", f"ics-{len(events)}")) + ":" + str(component.get("recurrence-id", start)),
+            "id": str(component.get("uid", f"ics-{len(events)}"))
+            + ":"
+            + str(component.get("recurrence-id", start)),
             "title": str(component.get("summary", "(untitled)")),
             "start": start,
             "end": end,
             "all_day": not hasattr(start, "hour"),
-            "recurring_event_id": str(recurring_id) if is_series and recurring_id else None,
+            "recurring_event_id": str(recurring_id)
+            if is_series and recurring_id
+            else None,
             "status": str(component.get("status", "confirmed")),
         }
         events.append(CalendarEvent.from_dict(item))

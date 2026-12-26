@@ -17,6 +17,8 @@ png = [
   "playwright>=1.50,<2",
 ]
 dev = [
+  "pyink>=24.10,<26",
+  "pylint>=3.3,<5",
   "pytest>=8.3,<9",
 ]
 
@@ -34,3 +36,6 @@ packages = ["src/gcal_analyser"]
 pythonpath = ["src"]
 testpaths = ["tests"]
 addopts = "-ra"
+
+[tool.pyink]
+line-length = 80

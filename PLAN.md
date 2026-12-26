@@ -46,7 +46,9 @@ Generate a versioned summary JSON containing event counts, event-hours, category
 
 ### 6. Static Wrapped presentation
 
-Render a self-contained, offline-capable HTML deck from summary JSON. Keep rendering decoupled from analytics and default to redacted content. Make PNG generation an optional extra so the basic workflow does not require browser tooling. Support per-friend output and only aggregate group charts where mappings are valid.
+Render a self-contained, offline-capable HTML deck from summary JSON. Keep rendering decoupled from analytics and default to redacted content. Format elapsed time as whole hours and minutes and capitalize category labels for presentation. Use the requested lavender palette (`#CCCCFF`, `#A3A3CC`, `#5C5C99`, `#292966`) with high-contrast neutrals as needed. Make PNG generation an optional extra so the basic workflow does not require browser tooling. Support per-friend output and only aggregate group charts where mappings are valid.
+
+Until an LLM reviewer is selected, each analysis opens a local HTML triage page showing unique event types, date/time stamps, and deterministic suggestions by default; `--no-triage` skips it. The five shared categories plus a manual-only `Misc` fallback are selectable; the user can confirm/change categories and download a CSV override file. Treat this page as sensitive because it contains raw titles and timestamps; keep it local and excluded from sharing. A future LLM should verify suggestions through the same review interface rather than silently changing assignments.
 
 ### 7. Documentation and operational polish
 

@@ -14,26 +14,40 @@ def fetch_events(
     time_min: str | None,
     time_max: str | None,
 ) -> list[dict[str, Any]]:
-    """Authorize a desktop client and fetch every expanded event in the requested range."""
+    """Authorize a desktop client and fetch expanded events for a date range."""
+    # Load optional Google dependencies only when this integration is selected.
+    # pylint: disable=import-outside-toplevel,too-many-locals
     try:
-        from google.auth.transport.requests import Request
-        from google.oauth2.credentials import Credentials
-        from google_auth_oauthlib.flow import InstalledAppFlow
-        from googleapiclient.discovery import build
+        from google.auth.transport.requests import Request  # pylint: disable=import-outside-toplevel
+        from google.oauth2.credentials import Credentials  # pylint: disable=import-outside-toplevel
+        from google_auth_oauthlib.flow import InstalledAppFlow  # pylint: disable=import-outside-toplevel
+        from googleapiclient.discovery import build  # pylint: disable=import-outside-toplevel
     except ImportError as exc:
-        raise RuntimeError("Google integration is optional; install with `uv sync --extra google`.") from exc
+        raise RuntimeError(
+            "Google integration is optional; install the google extra with uv."
+        ) from exc
 
     if not credentials_path.is_file():
-        raise FileNotFoundError(f"OAuth client credentials not found: {credentials_path}")
-    credentials = Credentials.from_authorized_user_file(str(token_path), SCOPES) if token_path.exists() else None
+        raise FileNotFoundError(
+            f"OAuth client credentials not found: {credentials_path}"
+        )
+    credentials = (
+        Credentials.from_authorized_user_file(str(token_path), SCOPES)
+        if token_path.exists()
+        else None
+    )
     if credentials and credentials.expired and credentials.refresh_token:
         credentials.refresh(Request())
     if not credentials or not credentials.valid:
-        flow = InstalledAppFlow.from_client_secrets_file(str(credentials_path), SCOPES)
+        flow = InstalledAppFlow.from_client_secrets_file(
+            str(credentials_path), SCOPES
+        )
         credentials = flow.run_local_server(port=0)
         token_path.write_text(credentials.to_json(), encoding="utf-8")
 
-    service = build("calendar", "v3", credentials=credentials, cache_discovery=False)
+    service = build(
+        "calendar", "v3", credentials=credentials, cache_discovery=False
+    )
     items: list[dict[str, Any]] = []
     page_token: str | None = None
     while True:

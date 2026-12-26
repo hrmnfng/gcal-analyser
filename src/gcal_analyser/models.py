@@ -8,7 +8,7 @@ from typing import Any
 
 
 def parse_datetime(value: Any) -> tuple[datetime, bool]:
-    """Parse Google/JSON or ICS timestamps, returning UTC instant and all-day flag."""
+    """Parse calendar timestamps into UTC and identify all-day values."""
     if isinstance(value, datetime):
         parsed = value
     elif isinstance(value, date):
@@ -17,7 +17,9 @@ def parse_datetime(value: Any) -> tuple[datetime, bool]:
     elif isinstance(value, str):
         raw = value.strip()
         if len(raw) == 10 and raw[4] == "-" and raw[7] == "-":
-            parsed = datetime.combine(date.fromisoformat(raw), time.min, tzinfo=timezone.utc)
+            parsed = datetime.combine(
+                date.fromisoformat(raw), time.min, tzinfo=timezone.utc
+            )
             return parsed, True
         if raw.endswith("Z"):
             raw = raw[:-1] + "+00:00"
@@ -32,6 +34,8 @@ def parse_datetime(value: Any) -> tuple[datetime, bool]:
 
 @dataclass(frozen=True, slots=True)
 class CalendarEvent:
+    """A normalized calendar event with UTC timestamps and source metadata."""
+
     id: str
     title: str
     start: datetime
@@ -42,12 +46,14 @@ class CalendarEvent:
 
     @property
     def duration_minutes(self) -> float | None:
+        """Elapsed duration for timed events, or None for all-day events."""
         if self.all_day:
             return None
         seconds = (self.end - self.start).total_seconds()
         return max(0.0, seconds / 60)
 
     def to_dict(self) -> dict[str, Any]:
+        """Serialize the normalized event into JSON-compatible values."""
         data = asdict(self)
         data["start"] = self.start.isoformat()
         data["end"] = self.end.isoformat()
@@ -55,17 +61,28 @@ class CalendarEvent:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> CalendarEvent:
+        """Create an event from normalized or Google-shaped event data."""
         start, start_all_day = parse_datetime(data["start"])
         end, end_all_day = parse_datetime(data["end"])
+        fallback_id = (
+            f"{start.isoformat()}:{data.get('summary', data.get('title', ''))}"
+        )
         return cls(
-            id=str(data.get("id") or f"{start.isoformat()}:{data.get('summary', data.get('title', ''))}"),
-            title=str(data.get("title", data.get("summary", "(untitled)"))).strip() or "(untitled)",
+            id=str(data.get("id") or fallback_id),
+            title=str(
+                data.get("title", data.get("summary", "(untitled)"))
+            ).strip()
+            or "(untitled)",
             start=start,
             end=end,
             all_day=bool(data.get("all_day", start_all_day or end_all_day)),
             recurring_event_id=(
-                str(data.get("recurring_event_id") or data.get("recurringEventId"))
-                if data.get("recurring_event_id") or data.get("recurringEventId")
+                str(
+                    data.get("recurring_event_id")
+                    or data.get("recurringEventId")
+                )
+                if data.get("recurring_event_id")
+                or data.get("recurringEventId")
                 else None
             ),
             status=str(data.get("status", "confirmed")).lower(),
@@ -73,13 +90,21 @@ class CalendarEvent:
 
     @classmethod
     def from_google(cls, item: dict[str, Any]) -> CalendarEvent:
+        """Create an event from a Google Calendar API event resource."""
         start_value = item.get("start", {})
         end_value = item.get("end", {})
-        start, start_all_day = parse_datetime(start_value.get("dateTime", start_value.get("date")))
-        end, end_all_day = parse_datetime(end_value.get("dateTime", end_value.get("date")))
+        start, start_all_day = parse_datetime(
+            start_value.get("dateTime", start_value.get("date"))
+        )
+        end, end_all_day = parse_datetime(
+            end_value.get("dateTime", end_value.get("date"))
+        )
         return cls(
-            id=str(item.get("id", f"{start.isoformat()}:{item.get('summary', '')}")),
-            title=str(item.get("summary", "(untitled)")).strip() or "(untitled)",
+            id=str(
+                item.get("id", f"{start.isoformat()}:{item.get('summary', '')}")
+            ),
+            title=str(item.get("summary", "(untitled)")).strip()
+            or "(untitled)",
             start=start,
             end=end,
             all_day=start_all_day or end_all_day,

@@ -1,19 +1,35 @@
+"""Behavior tests for calendar import, analysis, rendering, and triage."""
+
 from __future__ import annotations
+
+# Descriptive pytest test names serve as the scenario documentation.
+# pylint: disable=missing-function-docstring
 
 import json
 from argparse import Namespace
 from pathlib import Path
 
 from gcal_analyser.analytics import build_summary
-from gcal_analyser.categorize import assign_category, load_config, load_overrides
+from gcal_analyser.categorize import (
+    assign_category,
+    load_config,
+    load_overrides,
+)
 from gcal_analyser.cli import _google_time_bounds, main
 from gcal_analyser.importers import import_events
 from gcal_analyser.models import CalendarEvent
-from gcal_analyser.render import render_html
+from gcal_analyser.render import format_duration, render_html
+from gcal_analyser.triage import render_triage_html
 
 
 CONFIG = {
-    "shared_categories": ["relationships", "family", "health", "career", "self-care"],
+    "shared_categories": [
+        "relationships",
+        "family",
+        "health",
+        "career",
+        "self-care",
+    ],
     "category_rules": {"career": ["planning", "meeting"]},
     "timezone": "America/New_York",
     "friend": "default",
@@ -21,8 +37,12 @@ CONFIG = {
 }
 
 
-def event(title: str, start: str, end: str, *, all_day: bool = False) -> CalendarEvent:
-    return CalendarEvent.from_dict({"title": title, "start": start, "end": end, "all_day": all_day})
+def event(
+    title: str, start: str, end: str, *, all_day: bool = False
+) -> CalendarEvent:
+    return CalendarEvent.from_dict(
+        {"title": title, "start": start, "end": end, "all_day": all_day}
+    )
 
 
 def test_duration_is_elapsed_before_timezone_display_conversion() -> None:
@@ -36,6 +56,13 @@ def test_duration_is_elapsed_before_timezone_display_conversion() -> None:
     assert item.duration_minutes == 60
 
 
+def test_duration_is_displayed_as_whole_hours_and_minutes() -> None:
+    assert format_duration(24_888) == "414 hours 48 minutes"
+    assert format_duration(60) == "1 hour"
+    assert format_duration(45) == "45 minutes"
+    assert format_duration(0) == "0 minutes"
+
+
 def test_all_day_events_are_counted_separately() -> None:
     item = CalendarEvent.from_dict(
         {"title": "Holiday", "start": "2026-05-01", "end": "2026-05-02"}
@@ -44,60 +71,89 @@ def test_all_day_events_are_counted_separately() -> None:
     assert summary["all_day_event_count"] == 1
     assert summary["timed_event_hours"] == 0
     uncategorized = next(
-        category for category in summary["categories"] if category["name"] == "Uncategorized"
+        category
+        for category in summary["categories"]
+        if category["name"] == "Uncategorized"
     )
     assert uncategorized["count"] == 1
 
 
 def test_override_takes_precedence_over_rules(tmp_path: Path) -> None:
     path = tmp_path / "overrides.csv"
-    path.write_text("title,category\nweekly planning,health\n", encoding="utf-8")
+    path.write_text(
+        "title,category\nweekly planning,health\n", encoding="utf-8"
+    )
     overrides = load_overrides(path, set(CONFIG["shared_categories"]))
     category, source = assign_category(
-        "Weekly Planning", CONFIG["category_rules"], overrides, set(CONFIG["shared_categories"])
+        "Weekly Planning",
+        CONFIG["category_rules"],
+        overrides,
+        set(CONFIG["shared_categories"]),
     )
     assert (category, source) == ("health", "override")
 
 
 def test_overlaps_are_flagged_without_deduplicating_event_hours() -> None:
     items = [
-        event("Planning meeting", "2026-05-01T09:00:00Z", "2026-05-01T11:00:00Z"),
+        event(
+            "Planning meeting", "2026-05-01T09:00:00Z", "2026-05-01T11:00:00Z"
+        ),
         event("Team meeting", "2026-05-01T10:00:00Z", "2026-05-01T12:00:00Z"),
     ]
     summary = build_summary(items, CONFIG)
     assert summary["overlap_pair_count"] == 1
     assert summary["timed_event_hours"] == 4
     assert summary["categorized_event_hours"] == 4
-    career = next(category for category in summary["categories"] if category["name"] == "career")
+    career = next(
+        category
+        for category in summary["categories"]
+        if category["name"] == "Career"
+    )
     assert career["count"] == 2
     assert career["hours"] == 4
+    assert career["name"] == "Career"
 
 
 def test_date_range_includes_overlapping_events_and_clips_timed_hours() -> None:
-    config = {**CONFIG, "timezone": "UTC", "date_from": "2025-01-01", "date_to": "2025-12-31"}
+    config = {
+        **CONFIG,
+        "timezone": "UTC",
+        "date_from": "2026-01-01",
+        "date_to": "2026-12-31",
+    }
     items = [
-        event("Planning meeting", "2024-12-31T23:30:00Z", "2025-01-01T00:30:00Z"),
-        event("Team meeting", "2025-01-01T08:00:00Z", "2025-01-01T09:00:00Z"),
-        event("Planning meeting", "2025-12-31T23:00:00Z", "2026-01-01T02:00:00Z"),
-        event("Planning meeting", "2026-02-01T09:00:00Z", "2026-02-01T10:00:00Z"),
+        event(
+            "Planning meeting", "2024-12-31T23:30:00Z", "2026-01-01T00:30:00Z"
+        ),
+        event("Team meeting", "2026-01-01T08:00:00Z", "2026-01-01T09:00:00Z"),
+        event(
+            "Planning meeting", "2026-12-31T23:00:00Z", "2026-01-01T02:00:00Z"
+        ),
+        event(
+            "Planning meeting", "2026-02-01T09:00:00Z", "2026-02-01T10:00:00Z"
+        ),
     ]
     summary = build_summary(items, config)
     assert summary["event_count"] == 3
     assert summary["timed_event_hours"] == 2.5
-    assert summary["date_from"] == "2025-01-01"
-    assert summary["date_to"] == "2025-12-31"
+    assert summary["date_from"] == "2026-01-01"
+    assert summary["date_to"] == "2026-12-31"
 
 
-def test_config_defaults_to_sydney_and_google_year_bounds_use_that_timezone(tmp_path: Path) -> None:
+def test_config_defaults_to_sydney_and_google_year_bounds_use_that_timezone(
+    tmp_path: Path,
+) -> None:
     config_path = tmp_path / "config.toml"
     config_path.write_text('shared_categories = ["career"]\n', encoding="utf-8")
     config = load_config(config_path)
     assert config["timezone"] == "Australia/Sydney"
-    config.update(date_from="2025-01-01", date_to="2025-12-31")
-    args = Namespace(year=None, date_from=None, date_to=None, time_min=None, time_max=None)
+    config.update(date_from="2026-01-01", date_to="2026-12-31")
+    args = Namespace(
+        year=None, date_from=None, date_to=None, time_min=None, time_max=None
+    )
     assert _google_time_bounds(args, config) == (
-        "2025-01-01T00:00:00+11:00",
         "2026-01-01T00:00:00+11:00",
+        "2027-01-01T00:00:00+11:00",
     )
 
 
@@ -118,11 +174,69 @@ def test_html_and_summary_do_not_expose_event_titles() -> None:
     assert private_title not in html
     assert "Event type 1" in html
     assert 'data-view="count" aria-pressed="true"' in html
-    assert 'data-view="hours" aria-pressed="false"' in html
-    assert 'data-count="1" data-hours="1.00"' in html
+    assert 'data-view="minutes" aria-pressed="false"' in html
+    assert 'data-count="1" data-minutes="60"' in html
+    assert "1 hour" in html
+    long_summary = {**summary, "timed_event_minutes": 24_888}
+    assert "414 hours 48 minutes" in render_html(long_summary)
+    assert "#CCCCFF" in html and "#A3A3CC" in html
 
 
-def test_ics_import_and_cli_end_to_end(tmp_path: Path) -> None:
+def test_triage_page_shows_titles_dates_and_misc_option() -> None:
+    private_title = "Project <Planning>"
+    item = CalendarEvent.from_dict(
+        {
+            "title": private_title,
+            "start": "2026-05-01T09:00:00Z",
+            "end": "2026-05-01T10:00:00Z",
+            "recurring_event_id": "series-1",
+        }
+    )
+    page = render_triage_html([item], CONFIG)
+    assert "Project <Planning>" not in page
+    assert "Project \\u003cPlanning\\u003e" in page
+    assert '"normalized_title": "project planning"' in page
+    assert '"datetimes": ["Fri 01 May 2026, 05:00"]' in page
+    assert "Download categories.csv" in page
+    assert '"suggested_label": "Career"' in page
+    assert "Suggested: ${entry.suggested_label} (rule)" in page
+    assert '"label": "Misc"' in page
+    assert "<th>When</th>" in page
+    assert "<th>Events</th>" not in page
+    assert "#292966" in page and "#5C5C99" in page
+    assert "+<html" not in page
+
+
+def test_misc_override_is_valid_and_used_in_summary(tmp_path: Path) -> None:
+    path = tmp_path / "overrides.csv"
+    path.write_text("title,category\nrandom errand,misc\n", encoding="utf-8")
+    overrides = load_overrides(
+        path, set(CONFIG["shared_categories"]) | {"misc"}
+    )
+    summary = build_summary(
+        [
+            event(
+                "Random errand", "2026-05-01T09:00:00Z", "2026-05-01T10:00:00Z"
+            )
+        ],
+        CONFIG,
+        overrides,
+    )
+    misc = next(
+        category
+        for category in summary["categories"]
+        if category["name"] == "Misc"
+    )
+    assert misc["count"] == 1
+    assert misc["minutes"] == 60
+
+
+def test_ics_import_and_cli_end_to_end(tmp_path: Path, monkeypatch) -> None:
+    opened_pages = []
+    monkeypatch.setattr(
+        "gcal_analyser.cli.webbrowser.open",
+        lambda uri: opened_pages.append(uri) or True,
+    )
     ics = tmp_path / "calendar.ics"
     ics.write_text(
         "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\n"
@@ -138,34 +252,69 @@ def test_ics_import_and_cli_end_to_end(tmp_path: Path) -> None:
 
     config = tmp_path / "config.toml"
     config.write_text(
-        'timezone = "UTC"\nfriend = "test"\nfragmented_day_event_threshold = 2\n'
-        'shared_categories = ["career"]\n[category_rules]\ncareer = ["meeting"]\n',
+        'timezone = "UTC"\nfriend = "test"\n'
+        "fragmented_day_event_threshold = 2\n"
+        'shared_categories = ["career"]\n'
+        '[category_rules]\ncareer = ["meeting"]\n',
         encoding="utf-8",
     )
     output = tmp_path / "out"
-    assert main(
-        [
-            "analyse",
-            "--input",
-            str(ics),
-            "--config",
-            str(config),
-            "--output-dir",
-            str(output),
-            "--year",
-            "2026",
-        ]
-    ) == 0
+    assert (
+        main(
+            [
+                "analyse",
+                "--input",
+                str(ics),
+                "--config",
+                str(config),
+                "--output-dir",
+                str(output),
+                "--year",
+                "2026",
+            ]
+        )
+        == 0
+    )
     summary = json.loads((output / "summary.json").read_text(encoding="utf-8"))
     assert summary["event_count"] == 1
     assert summary["categorized_event_hours"] == 1
     assert summary["date_from"] == "2026-01-01"
     assert summary["date_to"] == "2026-12-31"
-    assert "Project meeting" not in (output / "wrapped.html").read_text(encoding="utf-8")
+    assert "Project meeting" not in (output / "wrapped.html").read_text(
+        encoding="utf-8"
+    )
     assert not (tmp_path / ".gcal-analyser").exists()
+    triage_page = (output / "triage.html").read_text(encoding="utf-8")
+    assert "Project meeting" in triage_page
+    assert "#CCCCFF" in triage_page
+    assert "+<html" not in triage_page
+    assert len(opened_pages) == 1
+
+    no_triage_output = tmp_path / "without-triage"
+    assert (
+        main(
+            [
+                "analyse",
+                "--input",
+                str(ics),
+                "--config",
+                str(config),
+                "--output-dir",
+                str(no_triage_output),
+                "--year",
+                "2026",
+                "--no-triage",
+            ]
+        )
+        == 0
+    )
+    assert not (no_triage_output / "triage.html").exists()
+    assert len(opened_pages) == 1
 
 
-def test_google_shaped_json_import_preserves_recurring_series(tmp_path: Path) -> None:
+def test_google_shaped_json_import_preserves_recurring_series(
+    tmp_path: Path,
+) -> None:
     source = tmp_path / "events.json"
     source.write_text(
         json.dumps(

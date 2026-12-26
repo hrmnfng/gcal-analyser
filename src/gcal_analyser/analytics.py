@@ -2,19 +2,27 @@
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import Counter
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .categorize import assign_category, normalize_title
-from .models import CalendarEvent
+from gcal_analyser.categorize import (
+    assign_category,
+    display_category,
+    normalize_title,
+)
+from gcal_analyser.models import CalendarEvent
 
 
 def _count_overlaps(events: list[CalendarEvent]) -> int:
     timed = sorted(
-        (event for event in events if not event.all_day and (event.duration_minutes or 0) > 0),
+        (
+            event
+            for event in events
+            if not event.all_day and (event.duration_minutes or 0) > 0
+        ),
         key=lambda event: event.start,
     )
     active: list[CalendarEvent] = []
@@ -32,11 +40,13 @@ def _filter_to_date_range(
     date_from: date | None,
     date_to: date | None,
 ) -> list[CalendarEvent]:
-    """Keep events intersecting the inclusive local-date range and clip timed hours to it."""
+    """Keep events in the inclusive date range and clip timed durations."""
     if date_from is None and date_to is None:
         return events
     lower = (
-        datetime.combine(date_from, time.min, tzinfo=target_zone).astimezone(timezone.utc)
+        datetime.combine(date_from, time.min, tzinfo=target_zone).astimezone(
+            timezone.utc
+        )
         if date_from is not None
         else None
     )
@@ -46,12 +56,14 @@ def _filter_to_date_range(
             upper_date = date_to + timedelta(days=1)
         except OverflowError as exc:
             raise ValueError("date-to must be before 9999-12-31") from exc
-        upper = datetime.combine(upper_date, time.min, tzinfo=target_zone).astimezone(timezone.utc)
+        upper = datetime.combine(
+            upper_date, time.min, tzinfo=target_zone
+        ).astimezone(timezone.utc)
 
     filtered: list[CalendarEvent] = []
     for event in events:
         if event.all_day:
-            # All-day dates are represented at UTC midnight by the import adapters.
+            # Import adapters represent all-day dates at UTC midnight.
             if date_from is not None and event.end.date() <= date_from:
                 continue
             if date_to is not None and event.start.date() > date_to:
@@ -62,7 +74,9 @@ def _filter_to_date_range(
             continue
         if upper is not None and event.start >= upper:
             continue
-        clipped_start = max(event.start, lower) if lower is not None else event.start
+        clipped_start = (
+            max(event.start, lower) if lower is not None else event.start
+        )
         clipped_end = min(event.end, upper) if upper is not None else event.end
         filtered.append(replace(event, start=clipped_start, end=clipped_end))
     return filtered
@@ -73,7 +87,11 @@ def build_summary(
     config: dict[str, Any],
     overrides: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    categories = set(config["shared_categories"])
+    """Aggregate filtered events into a privacy-safe summary contract."""
+    # The counters stay together so category/count/hour totals use identical
+    # event inclusion rules throughout this aggregation.
+    # pylint: disable=too-many-locals
+    categories = set(config["shared_categories"]) | {"misc"}
     rules = config.get("category_rules", {})
     overrides = overrides or {}
     try:
@@ -81,14 +99,24 @@ def build_summary(
     except ZoneInfoNotFoundError as exc:
         raise ValueError(f"Unknown timezone: {config.get('timezone')}") from exc
 
-    date_from = date.fromisoformat(config["date_from"]) if config.get("date_from") else None
-    date_to = date.fromisoformat(config["date_to"]) if config.get("date_to") else None
+    date_from = (
+        date.fromisoformat(config["date_from"])
+        if config.get("date_from")
+        else None
+    )
+    date_to = (
+        date.fromisoformat(config["date_to"]) if config.get("date_to") else None
+    )
     if date_from is not None and date_to is not None and date_from > date_to:
         raise ValueError("date-from must be on or before date-to")
 
-    ranged_events = _filter_to_date_range(events, target_zone, date_from, date_to)
+    ranged_events = _filter_to_date_range(
+        events, target_zone, date_from, date_to
+    )
     active_events = [
-        event for event in ranged_events if event.status != "cancelled" and event.end >= event.start
+        event
+        for event in ranged_events
+        if event.status != "cancelled" and event.end >= event.start
     ]
     category_minutes: Counter[str] = Counter()
     category_event_counts: Counter[str] = Counter()
@@ -98,9 +126,17 @@ def build_summary(
     timed_count = 0
     day_counts: Counter[str] = Counter()
     for event in active_events:
-        category, _source = assign_category(event.title, rules, overrides, categories)
+        category, _source = assign_category(
+            event.title, rules, overrides, categories
+        )
         category_event_counts[category or "Uncategorized"] += 1
-        title_counts[(normalize_title(event.title), event.recurring_event_id, event.all_day)] += 1
+        title_counts[
+            (
+                normalize_title(event.title),
+                event.recurring_event_id,
+                event.all_day,
+            )
+        ] += 1
         if event.all_day:
             all_day_count += 1
             if category is None:
@@ -113,21 +149,28 @@ def build_summary(
                 category_minutes["Uncategorized"] += duration
             else:
                 category_minutes[category] += duration
-            day_counts[event.start.astimezone(target_zone).date().isoformat()] += 1
+            day_counts[
+                event.start.astimezone(target_zone).date().isoformat()
+            ] += 1
 
     total_timed_minutes = sum(
-        event.duration_minutes or 0 for event in active_events if not event.all_day
+        event.duration_minutes or 0
+        for event in active_events
+        if not event.all_day
     )
     categorized_minutes = sum(
-        minutes for category, minutes in category_minutes.items() if category != "Uncategorized"
+        minutes
+        for category, minutes in category_minutes.items()
+        if category != "Uncategorized"
     )
     total_for_share = sum(category_minutes.values())
     all_categories = set(category_event_counts) | set(category_minutes)
     all_categories.update(config["shared_categories"])
     category_rows = [
         {
-            "name": category,
+            "name": display_category(category),
             "count": category_event_counts[category],
+            "minutes": int(round(category_minutes[category])),
             "hours": round(category_minutes[category] / 60, 2),
             "share_percent": (
                 round(category_minutes[category] / total_for_share * 100, 1)
@@ -137,11 +180,15 @@ def build_summary(
         }
         for category in sorted(
             all_categories,
-            key=lambda name: (-category_event_counts[name], -category_minutes[name], name),
+            key=lambda name: (
+                -category_event_counts[name],
+                -category_minutes[name],
+                name,
+            ),
         )
     ]
 
-    # Receipts stay independent of taxonomy, but their raw titles never leave this process.
+    # Receipts are independent of taxonomy; raw titles stay local.
     top_types = sorted(
         (item for item in title_counts.items() if item[0][1] is not None),
         key=lambda item: (-item[1], item[0][0]),
@@ -151,7 +198,9 @@ def build_summary(
         for index, (_identity, count) in enumerate(top_types, start=1)
     ]
     threshold = int(config.get("fragmented_day_event_threshold", 8))
-    fragmented_days = sorted(day for day, count in day_counts.items() if count >= threshold)
+    fragmented_days = sorted(
+        day for day, count in day_counts.items() if count >= threshold
+    )
 
     return {
         "schema_version": 1,
@@ -163,16 +212,28 @@ def build_summary(
         "timed_event_count": timed_count,
         "all_day_event_count": all_day_count,
         "timed_event_hours": round(total_timed_minutes / 60, 2),
+        "timed_event_minutes": int(round(total_timed_minutes)),
         "categorized_event_hours": round(categorized_minutes / 60, 2),
         "uncategorized_event_count": uncategorized_count,
-        "uncategorized_event_hours": round(category_minutes["Uncategorized"] / 60, 2),
+        "uncategorized_event_minutes": int(
+            round(category_minutes["Uncategorized"])
+        ),
+        "uncategorized_event_hours": round(
+            category_minutes["Uncategorized"] / 60, 2
+        ),
         "categories": category_rows,
         "overlap_pair_count": _count_overlaps(active_events),
         "fragmented_day_count": len(fragmented_days),
         "top_recurring": recurring_receipts,
         "notes": [
-            "Event-hours count each timed event independently; overlapping time is flagged, not removed.",
-            "All-day events are counted separately and excluded from timed event-hour totals.",
-            "Generated reports omit event titles, descriptions, locations, attendee data, and exact timestamps.",
+            (
+                "Timed event durations count independently; "
+                "overlaps are flagged, not removed."
+            ),
+            "All-day events are counted separately from timed durations.",
+            (
+                "Reports omit titles, descriptions, locations, attendee data, "
+                "and exact timestamps."
+            ),
         ],
     }

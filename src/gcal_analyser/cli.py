@@ -5,146 +5,245 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import webbrowser
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .analytics import build_summary
-from .categorize import load_config, load_overrides
-from .importers import import_events
-from .models import CalendarEvent
-from .render import render_png, write_summary
+from gcal_analyser.analytics import build_summary
+from gcal_analyser.categorize import load_config, load_overrides
+from gcal_analyser.google_calendar import fetch_events
+from gcal_analyser.importers import import_events
+from gcal_analyser.models import CalendarEvent
+from gcal_analyser.render import render_png, write_summary
+from gcal_analyser.triage import write_triage_html
 
 
-def _event_dicts_to_models(items: list[dict[str, object]]) -> list[CalendarEvent]:
+def _event_dicts_to_models(
+    items: list[dict[str, object]],
+) -> list[CalendarEvent]:
     return [CalendarEvent.from_google(item) for item in items]
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="gcal-analyser", description="Local-first calendar analytics")
+    parser = argparse.ArgumentParser(
+        prog="gcal-analyser", description="Local-first calendar analytics"
+    )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     analyse_parser = subparsers.add_parser(
         "analyse",
         aliases=["analyze"],
-        help="Import or fetch calendar events, analyse them, and render a Wrapped report",
+        help="Import or fetch events, analyse them, and render a report",
     )
     source = analyse_parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--input", type=Path, metavar="FILE", help="Read local .ics or Google-shaped .json")
-    source.add_argument("--google", action="store_true", help="Fetch from Google Calendar using OAuth")
-    analyse_parser.add_argument("--credentials", type=Path, default=Path("credentials.json"))
-    analyse_parser.add_argument("--token", type=Path, default=Path("token.json"))
-    analyse_parser.add_argument("--time-min", help="Google API lower bound (RFC3339)")
-    analyse_parser.add_argument("--time-max", help="Google API upper bound (RFC3339, exclusive)")
-    analyse_parser.add_argument("--config", type=Path, default=Path("config.toml"))
-    analyse_parser.add_argument("--overrides", type=Path, default=Path("categories.csv"))
-    analyse_parser.add_argument("--output-dir", type=Path, default=Path("output"))
-    analyse_parser.add_argument("--year", type=int, help="analyse one calendar year, e.g. 2025")
-    analyse_parser.add_argument("--date-from", help="Inclusive local start date (YYYY-MM-DD)")
-    analyse_parser.add_argument("--date-to", help="Inclusive local end date (YYYY-MM-DD)")
-    analyse_parser.add_argument("--timezone", help="IANA timezone name; overrides config.toml")
+    source.add_argument(
+        "--input",
+        type=Path,
+        metavar="FILE",
+        help="Read local .ics or Google-shaped .json",
+    )
+    source.add_argument(
+        "--google",
+        action="store_true",
+        help="Fetch from Google Calendar using OAuth",
+    )
+    analyse_parser.add_argument(
+        "--credentials", type=Path, default=Path("credentials.json")
+    )
+    analyse_parser.add_argument(
+        "--token", type=Path, default=Path("token.json")
+    )
+    analyse_parser.add_argument(
+        "--time-min", help="Google API lower bound (RFC3339)"
+    )
+    analyse_parser.add_argument(
+        "--time-max", help="Google API upper bound (RFC3339, exclusive)"
+    )
+    analyse_parser.add_argument(
+        "--config", type=Path, default=Path("config.toml")
+    )
+    analyse_parser.add_argument(
+        "--overrides", type=Path, default=Path("categories.csv")
+    )
+    analyse_parser.add_argument(
+        "--output-dir", type=Path, default=Path("output")
+    )
+    analyse_parser.add_argument(
+        "--year", type=int, help="analyse one calendar year, e.g. 2026"
+    )
+    analyse_parser.add_argument(
+        "--date-from", help="Inclusive local start date (YYYY-MM-DD)"
+    )
+    analyse_parser.add_argument(
+        "--date-to", help="Inclusive local end date (YYYY-MM-DD)"
+    )
+    analyse_parser.add_argument(
+        "--timezone", help="IANA timezone name; overrides config.toml"
+    )
+    analyse_parser.add_argument(
+        "--no-triage",
+        dest="triage",
+        action="store_false",
+        help="Skip generating and opening the private review page",
+    )
+    analyse_parser.set_defaults(triage=True)
 
-    png_parser = subparsers.add_parser("render-png", help="Render an existing HTML report to PNG (optional extra)")
-    png_parser.add_argument("--html", type=Path, default=Path("output/wrapped.html"))
-    png_parser.add_argument("--output", type=Path, default=Path("output/wrapped.png"))
+    png_parser = subparsers.add_parser(
+        "render-png",
+        help="Render an existing HTML report to PNG (optional extra)",
+    )
+    png_parser.add_argument(
+        "--html", type=Path, default=Path("output/wrapped.html")
+    )
+    png_parser.add_argument(
+        "--output", type=Path, default=Path("output/wrapped.png")
+    )
 
     return parser
 
 
-def _google_time_bounds(args: argparse.Namespace, config: dict[str, object]) -> tuple[str | None, str | None]:
+def _google_time_bounds(
+    args: argparse.Namespace, config: dict[str, object]
+) -> tuple[str | None, str | None]:
     if args.time_min or args.time_max:
         if not args.time_min or not args.time_max:
-            raise ValueError("--time-min and --time-max must be supplied together")
+            raise ValueError(
+                "--time-min and --time-max must be supplied together"
+            )
         if args.year is not None or args.date_from or args.date_to:
-            raise ValueError("Use either --time-min/--time-max or --year/--date-from/--date-to, not both")
+            raise ValueError("Use API bounds or date/year bounds, not both.")
         return args.time_min, args.time_max
 
     date_from = config.get("date_from")
     date_to = config.get("date_to")
     if not date_from and not date_to:
-        raise ValueError("Google input requires a date range (--year/--date-from/--date-to) or explicit API time bounds")
+        raise ValueError(
+            "Google input needs a date range or explicit API bounds."
+        )
     try:
         zone = ZoneInfo(str(config.get("timezone", "Australia/Sydney")))
         start = date.fromisoformat(str(date_from)) if date_from else None
         end = date.fromisoformat(str(date_to)) if date_to else None
     except (ValueError, ZoneInfoNotFoundError) as exc:
-        raise ValueError(f"Invalid Google date range or IANA timezone: {exc}") from exc
+        raise ValueError(
+            f"Invalid Google date range or IANA timezone: {exc}"
+        ) from exc
     if start and end and start > end:
         raise ValueError("date-from must be on or before date-to")
 
-    time_min = datetime.combine(start, time.min, tzinfo=zone).isoformat() if start else None
+    time_min = (
+        datetime.combine(start, time.min, tzinfo=zone).isoformat()
+        if start
+        else None
+    )
     if end:
         try:
             exclusive_end = end + timedelta(days=1)
         except OverflowError as exc:
             raise ValueError("date-to must be before 9999-12-31") from exc
-        time_max = datetime.combine(exclusive_end, time.min, tzinfo=zone).isoformat()
+        time_max = datetime.combine(
+            exclusive_end, time.min, tzinfo=zone
+        ).isoformat()
     else:
         time_max = None
     return time_min, time_max
 
 
+def _load_analysis_config(args: argparse.Namespace) -> dict[str, Any]:
+    """Load configuration and apply date/timezone command-line overrides."""
+    config = load_config(args.config)
+    if args.timezone:
+        config["timezone"] = args.timezone
+    if args.year is not None:
+        if args.date_from or args.date_to:
+            raise ValueError(
+                "--year cannot be combined with explicit date bounds"
+            )
+        if not 1 <= args.year <= 9998:
+            raise ValueError("--year must be between 1 and 9998")
+        config["date_from"] = f"{args.year:04d}-01-01"
+        config["date_to"] = f"{args.year:04d}-12-31"
+    else:
+        if args.date_from:
+            config["date_from"] = args.date_from
+        if args.date_to:
+            config["date_to"] = args.date_to
+    try:
+        ZoneInfo(str(config.get("timezone", "Australia/Sydney")))
+    except ZoneInfoNotFoundError as exc:
+        raise ValueError(
+            f"Unknown IANA timezone: {config.get('timezone')}"
+        ) from exc
+    return config
+
+
+def _load_event_source(
+    args: argparse.Namespace, config: dict[str, Any]
+) -> tuple[list[CalendarEvent], str]:
+    """Read the selected local file or retrieve events from Google Calendar."""
+    if args.input:
+        if args.time_min or args.time_max:
+            raise ValueError(
+                "--time-min/--time-max can only be used with --google"
+            )
+        events = import_events(args.input)
+        return events, f"Imported {len(events)} events from {args.input}"
+
+    time_min, time_max = _google_time_bounds(args, config)
+    items = fetch_events(args.credentials, args.token, time_min, time_max)
+    events = _event_dicts_to_models(items)
+    return events, f"Fetched {len(events)} expanded events from Google Calendar"
+
+
+def _run_analysis(args: argparse.Namespace) -> int:
+    """Run one complete import, analysis, and export workflow."""
+    config = _load_analysis_config(args)
+    events, source_label = _load_event_source(args, config)
+    categories = set(config["shared_categories"]) | {"misc"}
+    overrides = load_overrides(args.overrides, categories)
+    summary = build_summary(events, config, overrides)
+    summary_path, html_path = write_summary(summary, args.output_dir)
+    triage_path = None
+    if args.triage:
+        triage_path = write_triage_html(
+            events, config, overrides, args.output_dir / "triage.html"
+        )
+        webbrowser.open(triage_path.resolve().as_uri())
+    print(
+        json.dumps(
+            {
+                "source": source_label,
+                "event_count": summary["event_count"],
+                "timezone": summary["timezone"],
+                "summary": str(summary_path),
+                "html": str(html_path),
+                "triage": str(triage_path) if triage_path else None,
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
+    """Parse CLI arguments and run the selected local report command."""
     args = _parser().parse_args(argv)
     try:
         if args.command in ("analyse", "analyze"):
-            config = load_config(args.config)
-            if args.timezone:
-                config["timezone"] = args.timezone
-            if args.year is not None:
-                if args.date_from or args.date_to:
-                    raise ValueError("--year cannot be combined with --date-from or --date-to")
-                if not 1 <= args.year <= 9998:
-                    raise ValueError("--year must be between 1 and 9998")
-                config["date_from"] = f"{args.year:04d}-01-01"
-                config["date_to"] = f"{args.year:04d}-12-31"
-            else:
-                if args.date_from:
-                    config["date_from"] = args.date_from
-                if args.date_to:
-                    config["date_to"] = args.date_to
-            try:
-                ZoneInfo(str(config.get("timezone", "Australia/Sydney")))
-            except ZoneInfoNotFoundError as exc:
-                raise ValueError(f"Unknown IANA timezone: {config.get('timezone')}") from exc
-
-            if args.input:
-                if args.time_min or args.time_max:
-                    raise ValueError("--time-min/--time-max can only be used with --google")
-                events = import_events(args.input)
-                source_label = f"Imported {len(events)} events from {args.input}"
-            else:
-                from .google_calendar import fetch_events
-
-                time_min, time_max = _google_time_bounds(args, config)
-                items = fetch_events(args.credentials, args.token, time_min, time_max)
-                events = _event_dicts_to_models(items)
-                source_label = f"Fetched {len(events)} expanded events from Google Calendar"
-            categories = set(config["shared_categories"])
-            overrides = load_overrides(args.overrides, categories)
-            summary = build_summary(events, config, overrides)
-            summary_path, html_path = write_summary(summary, args.output_dir)
-            print(
-                json.dumps(
-                    {
-                        "source": source_label,
-                        "event_count": summary["event_count"],
-                        "timezone": summary["timezone"],
-                        "summary": str(summary_path),
-                        "html": str(html_path),
-                    },
-                    indent=2,
-                )
-            )
-            return 0
-        if args.command == "render-png":
-            output = render_png(args.html, args.output)
-            print(f"Rendered {output}")
-            return 0
-    except (FileNotFoundError, ValueError, RuntimeError, json.JSONDecodeError) as exc:
+            return _run_analysis(args)
+        output = render_png(args.html, args.output)
+        print(f"Rendered {output}")
+        return 0
+    except (
+        FileNotFoundError,
+        ValueError,
+        RuntimeError,
+        json.JSONDecodeError,
+    ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    return 0
 
 
 if __name__ == "__main__":
