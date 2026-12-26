@@ -29,8 +29,8 @@ SETTINGS = WebSettings(
 )
 
 
-def test_web_oauth_requests_google_email_scope_alias() -> None:
-    assert "email" in _WEB_SCOPES
+def test_web_oauth_requests_google_canonical_email_scope() -> None:
+    assert "email" not in _WEB_SCOPES
     assert "https://www.googleapis.com/auth/userinfo.email" in _WEB_SCOPES
 
 
