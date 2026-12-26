@@ -345,12 +345,15 @@ def _needs_portable_year_prompt(
     """Return whether a frozen local import needs an analysis-year choice."""
     if not portable_launch or args.command not in ("analyse", "analyze"):
         return False
+    config = load_config(args.config)
     return all(
         (
             args.input is not None,
             args.year is None,
             not args.date_from,
             not args.date_to,
+            not config.get("date_from"),
+            not config.get("date_to"),
             not args.time_min,
             not args.time_max,
         )

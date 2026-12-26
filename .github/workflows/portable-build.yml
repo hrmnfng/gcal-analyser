@@ -1,0 +1,88 @@
+name: Portable builds
+run-name: Portable executables for ${{ inputs.version || github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version label for the executable archives
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      version:
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-executables:
+    name: Build ${{ matrix.platform }} executable
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x64
+            executable: gcal-analyser.exe
+          - os: macos-15-intel
+            platform: macos-intel
+            executable: gcal-analyser
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version-file: ".python-version"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Install bundle dependencies
+        run: uv sync --extra bundle --frozen
+
+      - name: Build executable
+        shell: bash
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: uv run pyinstaller --clean --noconfirm gcal-analyser.spec
+
+      - name: Smoke test and package executable
+        shell: bash
+        env:
+          EXECUTABLE: ${{ matrix.executable }}
+          PLATFORM: ${{ matrix.platform }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          "./dist/${EXECUTABLE}" --help >/dev/null
+          version="${REQUESTED_VERSION}"
+          if [[ -z "$version" ]]; then
+            version="$(
+              uv run python -c \
+                "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])"
+            )"
+          fi
+          if [[ ! "$version" =~ ^[0-9A-Za-z][0-9A-Za-z._-]*$ ]]; then
+            echo "Invalid version label: $version" >&2
+            exit 1
+          fi
+          mkdir -p release-bundle release-assets
+          cp "dist/${EXECUTABLE}" release-bundle/
+          cp config.toml triaged-categories.example.csv README.md release-bundle/
+          mv release-bundle/triaged-categories.example.csv \
+            release-bundle/triaged-categories.csv
+          ARCHIVE_NAME="gcal-analyser-${version}-${PLATFORM}" \
+            uv run python -c \
+              "import os, shutil; shutil.make_archive(os.path.join('release-assets', os.environ['ARCHIVE_NAME']), 'zip', 'release-bundle')"
+
+      - name: Upload executable archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: executable-${{ matrix.platform }}
+          path: release-assets/*.zip
+          if-no-files-found: error

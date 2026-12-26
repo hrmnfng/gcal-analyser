@@ -91,6 +91,8 @@ Pull requests and pushes to `main` run Pyink formatting checks, Pylint, pytest, 
 
 A separate workflow runs on pushes to `main`. It compares the version before and after the push and, when the version changed or was introduced, runs tests and creates a `v<version>` release. Each release includes the wheel, source distribution, and portable archives for Windows x64 and Intel macOS. Existing tags are never overwritten. Portable archives are built with PyInstaller, while `uv build` continues to produce installable Python distributions.
 
+Portable executables can also be built without publishing a release from **Actions → Portable builds → Run workflow**. The optional version input labels the ZIP archives; when omitted, the workflow uses the current `pyproject.toml` version. The resulting Windows x64 and Intel macOS ZIP files are downloadable from the workflow run's artifacts. Main-branch release runs use a concise run number in their title because GitHub Actions expressions cannot truncate the 40-character commit SHA in `run-name`; the complete SHA remains available in the run metadata.
+
 ## Privacy and limitations
 
 - Reports contain event titles, times and available guest information. Anyone with access to the generated files can read them; do not share them unintentionally.

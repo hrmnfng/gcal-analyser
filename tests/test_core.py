@@ -24,6 +24,7 @@ from gcal_analyser.cli import (
     _available_analysis_years,
     _default_overrides_path,
     _google_time_bounds,
+    _needs_portable_year_prompt,
     _portable_arguments,
     main,
 )
@@ -97,6 +98,27 @@ def test_portable_app_uses_selected_calendar(monkeypatch) -> None:
         "--input",
         "calendar.ics",
     ]
+
+
+def test_portable_app_respects_configured_date_range(tmp_path: Path) -> None:
+    config = tmp_path / "config.toml"
+    config.write_text(
+        'date_from = "2026-04-01"\ndate_to = "2026-09-30"\n'
+        'timezone = "UTC"\nshared_categories = ["career"]\n',
+        encoding="utf-8",
+    )
+    args = Namespace(
+        command="analyse",
+        input=Path("calendar.ics"),
+        year=None,
+        date_from=None,
+        date_to=None,
+        time_min=None,
+        time_max=None,
+        config=config,
+    )
+
+    assert not _needs_portable_year_prompt(args, True)
 
 
 def test_portable_app_filters_selected_year_before_triage(
