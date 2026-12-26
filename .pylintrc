@@ -1,0 +1,6 @@
+[FORMAT]
+max-line-length = 80
+
+[MESSAGES CONTROL]
+# Both standalone HTML reports share a few unavoidable document-envelope lines.
+disable = duplicate-code
