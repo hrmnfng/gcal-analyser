@@ -1,1 +1,57 @@
 # GCal Analyser
+
+A local-first Python CLI for analysing Google Calendar exports and generating a privacy-safe, static Wrapped-style HTML report. Calendar content and OAuth tokens remain on your machine. No backend or database is used.
+
+## Requirements
+
+- Python 3.11+
+- [uv](https://docs.astral.sh/uv/)
+
+## Install
+
+```sh
+uv sync --extra dev
+```
+
+Optional integrations:
+
+- Google Calendar API: `uv sync --extra dev --extra google`
+- PNG screenshots: `uv sync --extra dev --extra png`, then `uv run playwright install chromium`; run `uv run gcal-analyser render-png` after generating the HTML deck.
+
+## Quick start with an export
+
+Each analysis is a fresh, self-contained run: the command reads a new ICS/JSON file or fetches events from Google, analyses those events in memory, and writes only the requested report files. Use `--input` for a local ICS or Google-shaped JSON file.
+
+```sh
+uv run gcal-analyser analyse --input path/to/calendar.ics --year 2025
+```
+
+ICS/JSON files are read fresh each run and are not saved as an event cache. Limit analysis to a calendar year or inclusive date range using `--year 2025` or `--date-from 2025-04-01 --date-to 2025-09-30`. Dates are interpreted in the configured timezone; timed events crossing the range edges are included and their counted duration is clipped to the range. You can also set `date_from` and/or `date_to` in `config.toml`.
+
+The importer accepts a local JSON export in the same shape as Google Calendar `events.list` items. Generated files are written to `output/summary.json` and `output/wrapped.html` and omit raw titles, descriptions, locations, attendee data, and exact event times by default. Source events are held in memory only during that run.
+
+## Categories
+
+The default target timezone is Sydney (`Australia/Sydney`). Change `timezone` in `config.toml` or pass `--timezone Europe/London` to use another IANA timezone name, such as `America/Los_Angeles` or `Asia/Tokyo`; Python's standard timezone database parses these identifiers. Edit the rest of `config.toml` to adjust friend profile, shared categories, deterministic keyword rules, and fragmentation threshold. Edit `categories.csv` to add manual title-to-category overrides (CSV columns: `title,category`). A CSV override takes precedence over a rule. Events without a match remain uncategorized. Rules and overrides operate on normalized title text in memory.
+
+The category chart starts in **event count** view and includes a toggle to switch to timed event-hours. Event counts include all-day events; all-day events are counted separately and excluded from timed event-hour totals. Timed multi-day events use elapsed duration. Overlaps are flagged but event-hours are not de-duplicated. The report intentionally uses anonymous event-type labels rather than exporting raw titles.
+
+## Google Calendar API (optional)
+
+1. Create a Google Cloud project, enable the Google Calendar API, configure the OAuth consent screen as **External / Testing**, and add each participant as a test user.
+2. Create a Desktop app OAuth client and save its downloaded JSON as `credentials.json` in the project directory. Do not commit it; `.gitignore` excludes common credential and token filenames.
+3. Install the optional dependency and run:
+
+```sh
+uv sync --extra dev --extra google
+uv run gcal-analyser analyse --google --year 2025 --credentials credentials.json
+```
+
+The same `analyse` command accepts either `--input FILE` or `--google`. Google input requires a date range (`--year`, `--date-from`/`--date-to`, or `--time-min`/`--time-max`) to avoid unintentionally fetching all history. Year/date bounds are converted to midnight in the configured timezone, including daylight-saving changes. Google access requests the read-only `calendar.events.readonly` scope and fetches expanded recurring instances with pagination. Calendar events are not persisted between runs. The OAuth `token.json` is retained locally so Google does not require interactive authorization every time; it is authentication state, not a calendar-data cache.
+
+## Privacy and limitations
+
+- No LLM provider is configured or called by this MVP. Future taxonomy discovery must remain explicit opt-in and send only collapsed, minimized metadata.
+- Generated summary and HTML exports do not include event titles or timestamps. Imported/fetched event objects exist in memory only while a run is executing.
+- Delete `token.json` if you want to revoke the locally stored OAuth session; this does not delete OAuth client credentials or generated reports.
+- Friend-adaptive LLM discovery is deferred; HTML generation works without browser tooling, while PNG output requires the optional Playwright extra.

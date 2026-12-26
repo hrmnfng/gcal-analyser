@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+dist/
+build/
+*.egg-info/
+
+# Generated reports
+output/
+
+# OAuth credentials and tokens
+credentials*.json
+token*.json
+client_secret*.json
