@@ -1,0 +1,27 @@
+# Python Style Requirements
+
+All Python code in this repository, including tests and scripts, must follow the
+[Google Python Style Guide](https://google.github.io/styleguide/pyguide.html).
+
+## Required practices
+
+- Format with **Pyink**, Google's Black-based formatter, using an 80-character
+  line length. Run `uv run pyink src tests` after Python changes and
+  `uv run pyink --check src tests` to verify formatting.
+- Use four spaces (never tabs), one statement per line, descriptive
+  `lower_with_underscores` names, and double-quoted module/function/class
+  docstrings with concise summaries. Keep lines at or below 80 characters
+  except where the guide explicitly allows otherwise.
+- Group imports as future, standard library, third-party, then project imports;
+  sort each group. Import project modules by their full package path
+  (for example, `from gcal_analyser import models`), not with relative imports.
+- Add type annotations to public APIs and code where they improve clarity.
+  Use explicit `T | None` for nullable values and avoid mutable default values.
+- Prefer focused functions, clear error handling, context managers for
+  resources, and tests for behavior. Do not use `assert` for runtime validation.
+- Run `uv run pytest` after changes. Run Pylint on the changed Python files
+  and address relevant findings; avoid broad or unexplained suppressions.
+
+When these requirements conflict with older code, apply the guide to edited
+code and bring surrounding Python code into alignment when practical. The
+upstream style guide is authoritative if this document is unclear.
