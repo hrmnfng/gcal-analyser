@@ -9,6 +9,7 @@ import pytest
 from fastapi import HTTPException
 
 from gcal_analyser.web import (
+    _WEB_SCOPES,
     WebSettings,
     _decrypt,
     _encrypt,
@@ -23,6 +24,11 @@ SETTINGS = WebSettings(
     base_url="https://calendar.example.vercel.app",
     allowed_emails=frozenset({"first@example.com", "second@example.com"}),
 )
+
+
+def test_web_oauth_requests_google_email_scope_alias() -> None:
+    assert "email" in _WEB_SCOPES
+    assert "https://www.googleapis.com/auth/userinfo.email" in _WEB_SCOPES
 
 
 def test_web_allow_list_is_explicit_and_case_insensitive() -> None:

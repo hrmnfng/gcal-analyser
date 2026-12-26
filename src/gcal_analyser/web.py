@@ -46,6 +46,7 @@ _STATE_COOKIE = "gcal_oauth_state"
 _WEB_SCOPES = [
     *SCOPES,
     "openid",
+    "email",
     "https://www.googleapis.com/auth/userinfo.email",
 ]
 _MAX_REQUEST_BYTES = 1_000_000
