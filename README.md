@@ -24,6 +24,7 @@ The GitHub releases include an ICS-first portable archive for Windows x64 and In
 
 - On Windows, double-click `gcal-analyser.exe` and choose an `.ics` or `.json` export in the file picker. You can also drag an `.ics` file onto the executable.
 - On an Intel Mac, run `./gcal-analyser` from the extracted folder and choose the export. The unsigned build may require **Open** from Finder's context menu the first time.
+- For a calendar containing multiple years, the portable app asks which year to analyse before triage. The selected year limits the analysis and the final report; the triage year/month controls only navigate within that already-filtered set.
 - The executable opens a local triage page, then generates `output/wrapped-summary.json`, `output/wrapped.html`, and `output/wrapped-events.csv` and opens the private report.
 - Triage saves category and exclusion decisions in `triaged-categories.csv` beside the executable. This generated personal-state file is ignored by Git. Existing `categories.csv` files remain readable as a legacy fallback.
 - `credentials.json` and `token.json` are not included and are not needed for ICS/JSON analysis. Google Calendar OAuth remains optional, but requires your own desktop-app `credentials.json` and test-user authorization.
@@ -89,6 +90,8 @@ The same `analyse` command accepts either `--input FILE` or `--google`. Google i
 Pull requests and pushes to `main` run Pyink formatting checks, Pylint, pytest, and the JavaScript syntax check. There is no npm project or npm lint script in this repository. Pull requests receive one updated comment showing whether the `pyproject.toml` version changed and whether merging it will create a release.
 
 A separate workflow runs on pushes to `main`. It compares the version before and after the push and, when the version changed or was introduced, runs tests and creates a `v<version>` release. Each release includes the wheel, source distribution, and portable archives for Windows x64 and Intel macOS. Existing tags are never overwritten. Portable archives are built with PyInstaller, while `uv build` continues to produce installable Python distributions.
+
+Portable executables can also be built without publishing a release from **Actions → Portable builds → Run workflow**. The optional version input labels the ZIP archives; when omitted, the workflow uses the current `pyproject.toml` version. The resulting Windows x64 and Intel macOS ZIP files are downloadable from the workflow run's artifacts. Main-branch release runs use a concise run number in their title because GitHub Actions expressions cannot truncate the 40-character commit SHA in `run-name`; the complete SHA remains available in the run metadata.
 
 ## Privacy and limitations
 
