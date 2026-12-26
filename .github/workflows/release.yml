@@ -65,6 +65,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -83,6 +85,87 @@ jobs:
       - name: Build distributions
         run: uv build
 
+      - name: Generate release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version-check.outputs.version }}
+        run: |
+          tag="v${VERSION}"
+          wheel_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/gcal_analyser-${VERSION}-py3-none-any.whl"
+          previous_tag="$(
+            gh release list \
+              --limit 1 \
+              --exclude-drafts \
+              --exclude-pre-releases \
+              --json tagName \
+              --jq '.[0].tagName // empty'
+          )"
+          api_args=(
+            -X POST
+            "repos/${GITHUB_REPOSITORY}/releases/generate-notes"
+            -f "tag_name=${tag}"
+            -f "target_commitish=${GITHUB_SHA}"
+          )
+          if [[ -n "$previous_tag" ]]; then
+            api_args+=(-f "previous_tag_name=${previous_tag}")
+          fi
+          gh api "${api_args[@]}" > release-notes.json
+
+          {
+            echo "## Highlights"
+            echo
+            echo "GCal Analyser ${VERSION} includes the changes below."
+            echo
+            echo "## GitHub changelog"
+            echo
+            jq -r '.body' release-notes.json
+            echo
+            if [[ -n "$previous_tag" ]]; then
+              commit_messages="$(
+                gh api --paginate \
+                  "repos/${GITHUB_REPOSITORY}/compare/${previous_tag}...${GITHUB_SHA}" \
+                  --jq '.commits[].commit.message'
+              )"
+            else
+              commit_messages="$(git log --format='%s%n%b' "$GITHUB_SHA")"
+            fi
+            pr_numbers="$(
+              printf '%s\n' "$commit_messages" \
+                | grep -oE '#[0-9]+' \
+                | tr -d '#' \
+                | sort -un \
+                || true
+            )"
+            if [[ -n "$pr_numbers" ]]; then
+              echo "## Pull request details"
+              echo
+              while IFS= read -r pr_number; do
+                gh pr view "$pr_number" \
+                  --json number,title,url,body \
+                  --jq '"### [#\(.number)](\(.url)) \(.title)\n\n\(.body)"'
+                echo
+              done <<< "$pr_numbers"
+            fi
+            echo "## Included commits"
+            echo
+            if [[ -n "$previous_tag" ]]; then
+              gh api --paginate \
+                "repos/${GITHUB_REPOSITORY}/compare/${previous_tag}...${GITHUB_SHA}" \
+                --jq '.commits[] | "- [\(.sha[0:7])](\(.html_url)) " +
+                  "\(.commit.message | split("\n")[0])"'
+            else
+              git log --reverse \
+                --format="- [%h](https://github.com/${GITHUB_REPOSITORY}/commit/%H) %s" \
+                "$GITHUB_SHA"
+            fi
+            echo
+            echo "## Install"
+            echo
+            echo '```sh'
+            echo "uv tool install \"${wheel_url}\""
+            echo '```'
+          } > release-notes.md
+
       - name: Create tag and release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -96,4 +179,5 @@ jobs:
           gh release create "$tag" dist/* \
             --target "$GITHUB_SHA" \
             --title "GCal Analyser $VERSION" \
-            --generate-notes
+            --notes-file release-notes.md \
+            --latest
