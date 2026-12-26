@@ -21,6 +21,7 @@ from gcal_analyser.categorize import (
     load_overrides,
 )
 from gcal_analyser.cli import (
+    _available_analysis_years,
     _default_overrides_path,
     _google_time_bounds,
     _portable_arguments,
@@ -96,6 +97,60 @@ def test_portable_app_uses_selected_calendar(monkeypatch) -> None:
         "--input",
         "calendar.ics",
     ]
+
+
+def test_portable_app_filters_selected_year_before_triage(
+    tmp_path: Path, monkeypatch
+) -> None:
+    calendar = tmp_path / "calendar.ics"
+    calendar.write_text(
+        "BEGIN:VCALENDAR\nVERSION:2.0\n"
+        "BEGIN:VEVENT\nUID:old\nSUMMARY:Old meeting\n"
+        "DTSTART:20250110T090000Z\nDTEND:20250110T100000Z\nEND:VEVENT\n"
+        "BEGIN:VEVENT\nUID:new\nSUMMARY:New meeting\n"
+        "DTSTART:20260510T090000Z\nDTEND:20260510T100000Z\nEND:VEVENT\n"
+        "END:VCALENDAR\n",
+        encoding="utf-8",
+    )
+    config = tmp_path / "config.toml"
+    config.write_text(
+        'timezone = "UTC"\nfriend = "test"\n'
+        'shared_categories = ["career"]\n'
+        '[category_rules]\ncareer = ["meeting"]\n',
+        encoding="utf-8",
+    )
+    output = tmp_path / "out"
+    overrides = tmp_path / "triaged-categories.csv"
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(
+        "gcal_analyser.cli._portable_arguments",
+        lambda _argv: [
+            "analyse",
+            "--input",
+            str(calendar),
+            "--config",
+            str(config),
+            "--overrides",
+            str(overrides),
+            "--output-dir",
+            str(output),
+            "--no-triage",
+        ],
+    )
+    monkeypatch.setattr(
+        "gcal_analyser.cli._select_analysis_year", lambda _years: 2026
+    )
+    monkeypatch.setattr("gcal_analyser.cli.webbrowser.open", lambda _url: True)
+
+    assert _available_analysis_years(calendar, config) == [2025, 2026]
+    assert main() == 0
+    summary = json.loads(
+        (output / "wrapped-summary.json").read_text(encoding="utf-8")
+    )
+    assert summary["date_from"] == "2026-01-01"
+    assert summary["date_to"] == "2026-12-31"
+    assert summary["event_count"] == 1
+    assert summary["excluded_event_count"] == 0
 
 
 def test_duration_is_elapsed_before_timezone_display_conversion() -> None:

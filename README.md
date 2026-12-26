@@ -24,6 +24,7 @@ The GitHub releases include an ICS-first portable archive for Windows x64 and In
 
 - On Windows, double-click `gcal-analyser.exe` and choose an `.ics` or `.json` export in the file picker. You can also drag an `.ics` file onto the executable.
 - On an Intel Mac, run `./gcal-analyser` from the extracted folder and choose the export. The unsigned build may require **Open** from Finder's context menu the first time.
+- For a calendar containing multiple years, the portable app asks which year to analyse before triage. The selected year limits the analysis and the final report; the triage year/month controls only navigate within that already-filtered set.
 - The executable opens a local triage page, then generates `output/wrapped-summary.json`, `output/wrapped.html`, and `output/wrapped-events.csv` and opens the private report.
 - Triage saves category and exclusion decisions in `triaged-categories.csv` beside the executable. This generated personal-state file is ignored by Git. Existing `categories.csv` files remain readable as a legacy fallback.
 - `credentials.json` and `token.json` are not included and are not needed for ICS/JSON analysis. Google Calendar OAuth remains optional, but requires your own desktop-app `credentials.json` and test-user authorization.

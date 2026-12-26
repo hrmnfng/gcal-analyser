@@ -61,6 +61,49 @@ def _select_local_calendar() -> Path | None:
     return Path(selected) if selected else None
 
 
+def _available_analysis_years(input_path: Path, config_path: Path) -> list[int]:
+    """Return years represented by a local calendar in the target timezone."""
+    config = load_config(config_path)
+    zone = ZoneInfo(str(config.get("timezone", "Australia/Sydney")))
+    events = import_events(input_path)
+    return sorted(
+        {
+            (
+                event.start.year
+                if event.all_day
+                else event.start.astimezone(zone).year
+            )
+            for event in events
+            if event.status != "cancelled"
+        }
+    )
+
+
+def _select_analysis_year(years: list[int]) -> int | None:
+    """Prompt a portable-app user to choose one year from the import."""
+    if len(years) < 2:
+        return years[0] if years else None
+    try:
+        import tkinter as tk  # pylint: disable=import-outside-toplevel
+        from tkinter import simpledialog  # pylint: disable=import-outside-toplevel
+    except ImportError:
+        return max(years)
+    root = tk.Tk()
+    root.withdraw()
+    selected = simpledialog.askinteger(
+        "Choose analysis year",
+        "This calendar contains multiple years.\n"
+        + "Enter the year to include in the report:\n\n"
+        + ", ".join(str(year) for year in years),
+        parent=root,
+        initialvalue=max(years),
+        minvalue=min(years),
+        maxvalue=max(years),
+    )
+    root.destroy()
+    return selected
+
+
 def _portable_arguments(
     argv: list[str] | None,
     selected_input: Path | None = None,
@@ -296,14 +339,40 @@ def _run_analysis(args: argparse.Namespace) -> int:
     return 0
 
 
+def _needs_portable_year_prompt(
+    args: argparse.Namespace, portable_launch: bool
+) -> bool:
+    """Return whether a frozen local import needs an analysis-year choice."""
+    if not portable_launch or args.command not in ("analyse", "analyze"):
+        return False
+    return all(
+        (
+            args.input is not None,
+            args.year is None,
+            not args.date_from,
+            not args.date_to,
+            not args.time_min,
+            not args.time_max,
+        )
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     """Parse CLI arguments and run the selected local report command."""
+    portable_launch = argv is None and bool(getattr(sys, "frozen", False))
     portable_argv = _portable_arguments(argv)
     if portable_argv is None:
         return 0
     args = _parser().parse_args(portable_argv)
     try:
         if args.command in ("analyse", "analyze"):
+            if _needs_portable_year_prompt(args, portable_launch):
+                selected_year = _select_analysis_year(
+                    _available_analysis_years(args.input, args.config)
+                )
+                if selected_year is None:
+                    return 0
+                args.year = selected_year
             return _run_analysis(args)
         output = render_png(args.html, args.output)
         print(f"Rendered {output}")
