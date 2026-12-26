@@ -22,6 +22,7 @@ from gcal_analyser.categorize import (
     save_overrides,
 )
 from gcal_analyser.models import CalendarEvent
+from gcal_analyser.theme import SHARED_THEME_CSS
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,39 +35,36 @@ class _TriageOptions:
     categories: set[str]
 
 
-_STYLES = """
-:root {
-  --lavender: #CCCCFF;
-  --mist: #A3A3CC;
-  --violet: #5C5C99;
-  --indigo: #292966;
-  --white: #fff;
-  --black: #11111f;
-}
+_STYLES = (
+    SHARED_THEME_CSS
+    + """
 * { box-sizing: border-box; }
 body {
   margin: 0;
   min-height: 100vh;
-  background: linear-gradient(145deg, var(--indigo), #20204f 70%, var(--black));
-  color: var(--white);
+  background:
+    radial-gradient(circle at 82% 6%, var(--canvas-glow) 0, transparent 32%),
+    linear-gradient(145deg,
+      var(--canvas-start), var(--canvas-middle) 58%, var(--canvas-end));
+  color: var(--ink);
   font: 16px/1.5 system-ui, sans-serif;
 }
 main { max-width: 1050px; margin: auto; padding: clamp(20px, 5vw, 60px); }
 h1 {
   margin: 16px 0;
-  color: var(--lavender);
+  color: var(--indigo);
   font-size: clamp(2.4rem, 7vw, 5rem);
   letter-spacing: -.06em;
   line-height: 1;
 }
-p { color: var(--mist); }
+p { color: var(--muted); }
 .notice {
   margin: 24px 0;
   padding: 16px 18px;
-  border: 1px solid var(--lavender);
+  border: 1px solid var(--purple-border);
   border-radius: 16px;
-  background: #CCCCFF18;
-  color: var(--lavender);
+  background: var(--purple-surface);
+  color: var(--indigo);
 }
 .toolbar {
   display: flex;
@@ -80,17 +78,17 @@ button {
   padding: 12px 20px;
   border: 0;
   border-radius: 999px;
-  background: var(--lavender);
-  color: var(--indigo);
+  background: var(--violet);
+  color: white;
   font: inherit;
   font-weight: 800;
   cursor: pointer;
 }
 button:focus-visible, select:focus-visible {
-  outline: 3px solid var(--mist);
+  outline: 3px solid var(--violet);
   outline-offset: 2px;
 }
-.progress { color: var(--mist); }
+.progress { color: var(--muted); }
 .year-picker {
   display: flex;
   gap: 8px;
@@ -98,13 +96,14 @@ button:focus-visible, select:focus-visible {
   margin: 24px 0 12px;
 }
 .year-picker button, .month-card {
-  border: 1px solid var(--violet);
-  background: #292966cc;
-  color: var(--white);
+  border: 1px solid var(--purple-border);
+  background: var(--paper-surface);
+  color: var(--ink);
 }
 .year-picker button[aria-pressed="true"], .month-card[aria-pressed="true"] {
-  border-color: var(--lavender);
+  border-color: var(--violet);
   background: var(--violet);
+  color: white;
 }
 .month-grid {
   display: grid;
@@ -120,32 +119,40 @@ button:focus-visible, select:focus-visible {
   border-radius: 16px;
   text-align: left;
 }
-.month-card strong { color: var(--lavender); font-size: 1.1rem; }
-.month-card span { color: var(--mist); font-size: .85rem; font-weight: 500; }
-.month-heading { margin: 32px 0 12px; color: var(--lavender); }
-.month-empty { padding: 24px 0; color: var(--mist); }
+.month-card strong { color: var(--indigo); font-size: 1.1rem; }
+.month-card span { color: var(--muted); font-size: .85rem; font-weight: 500; }
+.month-card[aria-pressed="true"] strong,
+.month-card[aria-pressed="true"] span { color: white; }
+.month-heading { margin: 32px 0 12px; color: var(--indigo); }
+.month-empty { padding: 24px 0; color: var(--muted); }
 .table-wrap {
   overflow-x: auto;
-  border: 1px solid var(--violet);
+  border: 1px solid var(--purple-border);
   border-radius: 18px;
-  background: #292966cc;
+  background: var(--paper-surface);
+  box-shadow: 0 18px 45px var(--purple-shadow);
 }
 table { width: 100%; min-width: 760px; border-collapse: collapse; }
 th, td {
   padding: 14px 16px;
-  border-bottom: 1px solid #CCCCFF24;
+  border-bottom: 1px solid var(--lavender-line);
   text-align: left;
 }
 th {
-  color: var(--mist);
+  color: var(--muted);
   font-size: .78rem;
   letter-spacing: .1em;
   text-transform: uppercase;
 }
-td.title { max-width: 380px; color: var(--white); font-weight: 700; }
-td small { display: block; color: var(--mist); font-weight: 400; }
+td.title { max-width: 380px; color: var(--ink); font-weight: 700; }
+td small { display: block; color: var(--muted); font-weight: 400; }
 .excluded-row td { opacity: .6; }
-.exclude-control { width: 20px; min-width: 20px; height: 20px; accent-color: #CCCCFF; }
+.exclude-control {
+  width: 20px;
+  min-width: 20px;
+  height: 20px;
+  accent-color: var(--lavender);
+}
 .dates { min-width: 210px; max-height: 120px; overflow: auto; }
 .dates div { padding: 2px 0; white-space: nowrap; }
 select {
@@ -154,11 +161,11 @@ select {
   padding: 10px 12px;
   border: 1px solid var(--mist);
   border-radius: 10px;
-  background: var(--indigo);
-  color: var(--white);
+  background: var(--purple-surface);
+  color: var(--ink);
   font: inherit;
 }
-option { background: var(--indigo); color: var(--white); }
+option { background: var(--paper-surface); color: var(--ink); }
 .empty { padding: 32px; color: var(--mist); text-align: center; }
 @media (max-width: 700px) {
   .month-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -166,7 +173,8 @@ option { background: var(--indigo); color: var(--white); }
 @media (max-width: 460px) {
   .month-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-git"""
+"""
+)
 
 
 class _ReviewHTTPServer(HTTPServer):

@@ -371,6 +371,28 @@ def test_same_title_standalone_events_keep_independent_manual_decisions(
     assert family["count"] == 1
 
 
+def test_unassigned_events_are_counted_before_exclusion() -> None:
+    summary = build_summary(
+        [
+            CalendarEvent.from_dict(
+                {
+                    "id": "unassigned-1",
+                    "title": "Unmatched appointment",
+                    "start": "2026-05-01T09:00:00Z",
+                    "end": "2026-05-01T10:00:00Z",
+                }
+            )
+        ],
+        CONFIG,
+    )
+
+    assert summary["event_count"] == 0
+    assert summary["excluded_event_count"] == 1
+    assert summary["uncategorized_event_count"] == 1
+    assert summary["uncategorized_event_minutes"] == 60
+    assert "Uncategorized: 1 event · 1 hour" in render_html(summary)
+
+
 def test_misc_override_is_valid_and_used_in_summary(tmp_path: Path) -> None:
     path = tmp_path / "overrides.csv"
     path.write_text(

@@ -128,10 +128,19 @@ def build_summary(
         ]
         for event in candidate_events
     }
-    excluded_keys = set(excluded_keys) | {
-        event.override_key
+    uncategorized_events = [
+        event
         for event in candidate_events
         if assigned_categories[event.id] is None
+    ]
+    uncategorized_count = len(uncategorized_events)
+    uncategorized_minutes = sum(
+        event.duration_minutes or 0
+        for event in uncategorized_events
+        if not event.all_day
+    )
+    excluded_keys = set(excluded_keys) | {
+        event.override_key for event in uncategorized_events
     }
     excluded_event_count = sum(
         event.override_key in excluded_keys for event in candidate_events
@@ -145,7 +154,6 @@ def build_summary(
     category_event_counts: Counter[str] = Counter()
     category_events: dict[str, list[dict[str, Any]]] = defaultdict(list)
     all_day_count = 0
-    uncategorized_count = 0
     timed_count = 0
     day_counts: Counter[str] = Counter()
     for event in sorted(active_events, key=lambda item: item.start):
@@ -177,16 +185,10 @@ def build_summary(
         )
         if event.all_day:
             all_day_count += 1
-            if category is None:
-                uncategorized_count += 1
         else:
             timed_count += 1
             duration = event.duration_minutes or 0
-            if category is None:
-                uncategorized_count += 1
-                category_minutes["Uncategorized"] += duration
-            else:
-                category_minutes[category] += duration
+            category_minutes[category] += duration
             day_counts[
                 event.start.astimezone(target_zone).date().isoformat()
             ] += 1
@@ -246,12 +248,8 @@ def build_summary(
         "timed_event_minutes": int(round(total_timed_minutes)),
         "categorized_event_hours": round(categorized_minutes / 60, 2),
         "uncategorized_event_count": uncategorized_count,
-        "uncategorized_event_minutes": int(
-            round(category_minutes["Uncategorized"])
-        ),
-        "uncategorized_event_hours": round(
-            category_minutes["Uncategorized"] / 60, 2
-        ),
+        "uncategorized_event_minutes": int(round(uncategorized_minutes)),
+        "uncategorized_event_hours": round(uncategorized_minutes / 60, 2),
         "categories": category_rows,
         "overlap_pair_count": _count_overlaps(active_events),
         "fragmented_day_count": len(fragmented_days),

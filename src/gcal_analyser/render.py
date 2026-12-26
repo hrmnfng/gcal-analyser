@@ -7,26 +7,25 @@ import json
 from pathlib import Path
 from typing import Any
 
-_STYLES = """
-:root {
-  --ink: #fff;
-  --muted: #A3A3CC;
-  --panel: #292966;
-  --lavender: #CCCCFF;
-  --violet: #5C5C99;
-}
+from gcal_analyser.theme import SHARED_THEME_CSS
+
+_STYLES = (
+    SHARED_THEME_CSS
+    + """
 * { box-sizing: border-box; }
 body {
   margin: 0;
   min-height: 100vh;
   color: var(--ink);
   font: 16px/1.5 system-ui, sans-serif;
-  background: radial-gradient(ellipse at 80% 10%, #5C5C99 0, transparent 38%),
-    linear-gradient(145deg, #292966, #20204f 70%, #11111f);
+  background:
+    radial-gradient(circle at 82% 6%, var(--canvas-glow) 0, transparent 32%),
+    linear-gradient(145deg,
+      var(--canvas-start), var(--canvas-middle) 58%, var(--canvas-end));
 }
 main { max-width: 1050px; margin: auto; padding: clamp(24px, 6vw, 72px); }
 .eyebrow {
-  color: var(--lavender);
+  color: var(--violet);
   font-size: .75rem;
   font-weight: 800;
   letter-spacing: .16em;
@@ -48,18 +47,50 @@ h1 {
 }
 .card {
   padding: 24px;
-  border: 1px solid var(--violet);
+  border: 1px solid var(--purple-border);
   border-radius: 24px;
-  background: #292966e8;
-  box-shadow: 0 20px 60px #11111f66;
+  background: white;
+  box-shadow: 0 18px 45px var(--purple-shadow);
+}
+.metric-card-events {
+  border-color: var(--purple-border);
+  background: var(--purple-surface);
+}
+.metric-card-time {
+  border-color: var(--teal-border);
+  background: var(--teal-surface);
+}
+.metric-card-allday {
+  border-color: var(--gold-border);
+  background: var(--gold-surface);
+}
+.metric-card-overlaps {
+  border-color: var(--rose-border);
+  background: var(--rose-surface);
+}
+.metric-card-excluded {
+  border-color: var(--blue-border);
+  background: var(--blue-surface);
+}
+.chart-card {
+  border-color: var(--purple-border);
+  background: var(--paper-surface);
+}
+.notes-card {
+  border-color: var(--blue-border);
+  background: var(--blue-surface);
 }
 .metric {
-  color: var(--lavender);
+  color: var(--purple-ink);
   font-size: clamp(2.5rem, 7vw, 4.6rem);
   font-weight: 850;
   line-height: 1;
   letter-spacing: -.06em;
 }
+.metric-card-time .metric { color: var(--teal-ink); }
+.metric-card-allday .metric { color: var(--gold-ink); }
+.metric-card-overlaps .metric { color: var(--rose-ink); }
+.metric-card-excluded .metric { color: var(--blue-ink); }
 .duration-metric {
   font-size: clamp(1.5rem, 4vw, 2.7rem);
   line-height: 1.1;
@@ -75,17 +106,17 @@ h2 { margin: 0 0 20px; font-size: 1.75rem; letter-spacing: -.04em; }
   gap: 12px;
 }
 .track {
-  height: 9px;
+  height: 10px;
   margin-top: 8px;
   overflow: hidden;
   border-radius: 99px;
-  background: #ffffff18;
+  background: color-mix(in srgb, var(--violet) 16%, white);
 }
 .track span {
   display: block;
   height: 100%;
   border-radius: 99px;
-  background: linear-gradient(90deg, #A3A3CC, #CCCCFF);
+  background: linear-gradient(90deg, var(--violet), var(--indigo));
 }
 .event-details { margin-top: 10px; color: var(--muted); }
 .event-details summary { cursor: pointer; }
@@ -100,9 +131,9 @@ footer { padding-top: 24px; color: var(--muted); font-size: .85rem; }
   gap: 4px;
   margin-bottom: 12px;
   padding: 4px;
-  border: 1px solid #A3A3CC66;
+  border: 1px solid color-mix(in srgb, var(--mist) 70%, white);
   border-radius: 999px;
-  background: #5C5C9944;
+  background: color-mix(in srgb, var(--mist) 22%, white);
 }
 .view-toggle button {
   padding: 8px 14px;
@@ -115,17 +146,18 @@ footer { padding-top: 24px; color: var(--muted); font-size: .85rem; }
   cursor: pointer;
 }
 .view-toggle button[aria-pressed="true"] {
-  background: var(--lavender);
-  color: var(--panel);
+  background: var(--violet);
+  color: white;
   font-weight: 750;
 }
-.view-toggle button:focus-visible { outline: 2px solid #A3A3CC; }
+.view-toggle button:focus-visible { outline: 2px solid var(--violet); }
 @media print {
-  body { background: #17142b; }
+  body { background: var(--canvas-middle); }
   main { padding: 24px; }
   .view-toggle { display: none; }
 }
 """
+)
 
 _CATEGORY_TOGGLE_SCRIPT = """
 document.querySelectorAll('.view-toggle button').forEach((button) => {
@@ -234,6 +266,8 @@ def render_html(summary: dict[str, Any]) -> str:
     timezone_name = html.escape(str(summary.get("timezone", "UTC")))
     date_from = summary.get("date_from")
     date_to = summary.get("date_to")
+    uncategorized_count = int(summary.get("uncategorized_event_count", 0))
+    uncategorized_label = "event" if uncategorized_count == 1 else "events"
     period = ""
     if date_from or date_to:
         period = (
@@ -255,27 +289,29 @@ def render_html(summary: dict[str, Any]) -> str:
         '<div class="eyebrow">Your year, by the hours</div>',
         "<h1>Calendar<br>in color.</h1>",
         '<p class="lede">A private look back for '
-        f"<strong>{friend}</strong>{period}.<br>"
-        "Generated locally; event details are included for this local report.</p>",
+        f"{friend}{period}.<br>"
+        "Generated locally; event details are included for this "
+        "local report.</p>",
         '<section class="grid" aria-label="Calendar highlights">',
-        '<div class="card"><div class="metric">'
+        '<div class="card metric-card-events"><div class="metric">'
         f"{int(summary.get('event_count', 0)):,}</div>"
         '<div class="metric-label">events in the mix</div></div>',
-        '<div class="card"><div class="metric duration-metric">'
+        '<div class="card metric-card-time">'
+        '<div class="metric duration-metric">'
         f"{format_duration(summary.get('timed_event_minutes', 0))}</div>"
         '<div class="metric-label">event time (overlaps count)</div></div>',
-        '<div class="card"><div class="metric">'
+        '<div class="card metric-card-allday"><div class="metric">'
         f"{int(summary.get('all_day_event_count', 0)):,}</div>"
         '<div class="metric-label">all-day events</div></div>',
-        '<div class="card"><div class="metric">'
+        '<div class="card metric-card-overlaps"><div class="metric">'
         f"{int(summary.get('overlap_pair_count', 0)):,}</div>"
         '<div class="metric-label">overlapping event pairs</div></div>',
-        '<div class="card"><div class="metric">'
+        '<div class="card metric-card-excluded"><div class="metric">'
         f"{int(summary.get('excluded_event_count', 0)):,}</div>"
         '<div class="metric-label">events excluded in triage</div></div>',
         "</section>",
         '<section class="grid">',
-        '<article class="card"><h2>Where your calendar went</h2>',
+        '<article class="card chart-card"><h2>Where your calendar went</h2>',
         '<div class="view-toggle" role="group" '
         'aria-label="Category chart measure">',
         '<button type="button" data-view="count" '
@@ -284,11 +320,11 @@ def render_html(summary: dict[str, Any]) -> str:
         'aria-pressed="false">Time used</button></div>',
         f'<ul class="category-list">{category_html}</ul>',
         '<p class="warning">Uncategorized: '
-        f"{int(summary.get('uncategorized_event_count', 0))} events · "
+        f"{uncategorized_count} {uncategorized_label} · "
         f"{format_duration(summary.get('uncategorized_event_minutes', 0))}"
         "</p></article>",
         "</section>",
-        '<section class="card"><h2>How to read this</h2>',
+        '<section class="card notes-card"><h2>How to read this</h2>',
         f'<ul class="notes">{notes_html}</ul>',
         '<p class="metric-label">Timezone: '
         f"{timezone_name} · Fragmented days: "
