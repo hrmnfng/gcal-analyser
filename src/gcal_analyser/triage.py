@@ -22,6 +22,7 @@ from gcal_analyser.categorize import (
     save_overrides,
 )
 from gcal_analyser.models import CalendarEvent
+from gcal_analyser.resources import package_text
 from gcal_analyser.theme import SHARED_THEME_CSS
 
 
@@ -187,9 +188,7 @@ class _ReviewHTTPServer(HTTPServer):
         categories: set[str],
     ) -> None:
         self.page_html = page_html
-        self.script_text = (
-            Path(__file__).with_name("triage.js").read_text(encoding="utf-8")
-        )
+        self.script_text = package_text("triage.js")
         self.event_keys = event_keys
         self.categories = categories
         self.completed = threading.Event()

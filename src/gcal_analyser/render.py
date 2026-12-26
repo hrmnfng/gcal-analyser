@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import html
 import json
 from pathlib import Path
@@ -340,17 +341,45 @@ def render_html(summary: dict[str, Any]) -> str:
 
 def write_summary(
     summary: dict[str, Any], output_dir: Path
-) -> tuple[Path, Path]:
-    """Write summary JSON and its static HTML presentation."""
+) -> tuple[Path, Path, Path]:
+    """Write JSON, HTML, and CSV artifacts for one wrapped report."""
     output_dir.mkdir(parents=True, exist_ok=True)
-    summary_path = output_dir / "summary.json"
+    summary_path = output_dir / "wrapped-summary.json"
     html_path = output_dir / "wrapped.html"
+    events_path = output_dir / "wrapped-events.csv"
     summary_path.write_text(
         json.dumps(summary, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
     html_path.write_text(render_html(summary), encoding="utf-8")
-    return summary_path, html_path
+    with events_path.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(
+            stream,
+            fieldnames=[
+                "category",
+                "title",
+                "when",
+                "duration_minutes",
+                "all_day",
+                "recurring",
+                "attendees",
+            ],
+        )
+        writer.writeheader()
+        for category in summary.get("categories", []):
+            for event in category.get("events", []):
+                writer.writerow(
+                    {
+                        "category": category.get("name", ""),
+                        "title": event.get("title", ""),
+                        "when": event.get("when", ""),
+                        "duration_minutes": event.get("duration_minutes", ""),
+                        "all_day": str(event.get("all_day", False)).lower(),
+                        "recurring": str(event.get("recurring", False)).lower(),
+                        "attendees": "; ".join(event.get("attendees", [])),
+                    }
+                )
+    return summary_path, html_path, events_path
 
 
 def render_png(html_path: Path, output_path: Path) -> Path:
