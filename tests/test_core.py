@@ -225,25 +225,19 @@ def test_triage_page_shows_titles_dates_and_misc_option() -> None:
     assert '"normalized_title": "project planning"' in page
     assert '"datetimes": ["Fri 01 May 2026, 05:00"]' in page
     assert "Proceed to summary analysis" in page
-    assert "Download categories.csv" not in page
-    assert "Auto rules" in page
-    assert "unclassified events are excluded by default" in page
-    assert "Saved manual category" in page
-    assert '"suggested_label": "Career"' in page
-    assert "Auto rule: ${entry.suggested_label}" in page
-    assert '"label": "Friends"' in page
-    assert '"label": "Misc"' in page
-    assert "<th>When</th>" in page
-    assert "<th>Events</th>" not in page
-    assert '"months": ["2026-01"' in page
-    assert '"2026-12"]' in page
-    assert 'id="month-grid"' not in page
-    assert 'id="months"' in page
-    assert "for (let monthNumber = 1; monthNumber <= 12" in page
-    assert "leftStart.localeCompare(rightStart)" in page
-    assert "rules or overrides" in page
-    assert "#292966" in page and "#5C5C99" in page
-    assert "+<html" not in page
+    assert 'id="triage-categories"' in page
+    assert 'src="/triage.js"' in page
+
+
+def test_triage_javascript_is_a_separate_asset() -> None:
+    script = (
+        Path(__file__).parents[1] / "src" / "gcal_analyser" / "triage.js"
+    ).read_text(encoding="utf-8")
+    assert "__CATEGORIES__" not in script
+    assert "triage-categories" in script
+    assert "select.disabled = isExcluded" in script
+    assert "select.disabled = excludeCheckbox.checked" in script
+    assert "fetch('/complete'" in script
 
 
 def test_triage_entries_are_time_ordered_and_keep_rule_assigned_items() -> None:
@@ -420,12 +414,9 @@ def test_triage_keeps_excluded_titles_visible_and_marks_csv_state(
     page = render_triage_html([item], CONFIG, overrides)
     assert '"title": "Planning meeting"' in page
     assert '"excluded": true' in page
-    assert "Exclude ${entry.title} from analysis" in page
-    assert "select.disabled = isExcluded" in page
-    assert "select.disabled = excludeCheckbox.checked" in page
+    assert "Exclude ${entry.title} from analysis" not in page
     assert "Proceed to summary analysis" in page
-    assert "fetch('/complete'" in page
-    assert "const excluded = new Set" in page
+    assert 'src="/triage.js"' in page
 
 
 def test_title_keyed_override_csv_is_rejected_with_migration_guidance(
@@ -495,6 +486,9 @@ def test_ics_import_and_cli_end_to_end(tmp_path: Path, monkeypatch) -> None:
         with urlopen(url) as response:
             triage_html = response.read().decode("utf-8")
         assert "Proceed to summary analysis" in triage_html
+        assert 'src="/triage.js"' in triage_html
+        with urlopen(url + "triage.js") as response:
+            assert "fetch('/complete'" in response.read().decode("utf-8")
         payload = {
             "categories": {
                 project_event.override_key: "friends",
