@@ -52,5 +52,3 @@ addopts = "-ra"
 [tool.pyink]
 line-length = 80
 
-[tool.vercel]
-entrypoint = "gcal_analyser.web:app"
