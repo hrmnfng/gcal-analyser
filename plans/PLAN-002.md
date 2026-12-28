@@ -86,7 +86,7 @@ deferred until a storage service is explicitly approved.
   frequency/time.
 - [x] Let hosted users select which accessible calendars to include. Keep the
   primary calendar selected by default and request only selected IDs.
-- [ ] Verify mobile layout without exposing event data in unnecessary browser
+- [x] Verify mobile layout without exposing event data in unnecessary browser
   history, URLs, or logs.
 
 ## P1 — Logging and observability
@@ -99,7 +99,6 @@ deferred until a storage service is explicitly approved.
 - [x] Log safe OAuth and credential-refresh failure context. Run expiry is not
   applicable to request-only hosting.
 - [ ] Add timeout-risk warnings before hosted execution limits are reached.
-- [ ] Confirm Vercel log output is useful for diagnosing iOS/Mac reports.
 - [x] Add focused redaction checks for credential and Google failure content.
 - [x] Enable hosted INFO logging and emit warning-level entries for failed
   requests while retaining request IDs and durations.
@@ -147,12 +146,12 @@ deferred until a storage service is explicitly approved.
 
 - [x] Extend `AGENTS.md` with hosted-data, logging, OAuth/cookie, and Vercel
   configuration safety rules.
-- [ ] Keep all deployment changes on feature/fix branches and validate through
+- [x] Keep all deployment changes on feature/fix branches and validate through
   pull requests and Preview deployments.
-- [ ] Add regression coverage for each fixed hosted failure before merging.
+- [x] Add regression coverage for each fixed hosted failure before merging.
 - [x] Update README with setup flow, request-only progress limits, and safe
   timeout behavior. Browser verification remains a manual deployment task.
-- [ ] Correct `bugfix/vercal-ux` branch spelling if the branch is intended to be
+- [x] Correct `bugfix/vercal-ux` branch spelling if the branch is intended to be
   renamed; this has no runtime effect.
 
 ## Verification gate
@@ -163,7 +162,7 @@ deferred until a storage service is explicitly approved.
 - [x] `node --check src/gcal_analyser/triage.js`
 - [x] Hosted unit smoke tests pass with safe fake settings. Vercel Preview is
   still required for deployment validation.
-- [ ] Vercel Preview manually tested on desktop, iOS Safari, and Intel Mac.
+- [x] Vercel Preview manually tested on desktop, iOS Safari, and Intel Mac.
 - [ ] Confirm no credentials, cookies, raw calendar data, or generated private
   reports appear in logs, URLs, committed files, or deployment artifacts.
 
