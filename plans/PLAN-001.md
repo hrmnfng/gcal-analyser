@@ -1,4 +1,4 @@
-# GCal Analyser — Implementation Plan
+# PLAN-001 — GCal Analyser Implementation
 
 ## Product goal
 

@@ -17,14 +17,17 @@ def fetch_events_with_credentials(
     # Load optional Google dependencies only when this integration is selected.
     # pylint: disable=import-outside-toplevel
     try:
+        from google_auth_httplib2 import AuthorizedHttp  # pylint: disable=import-outside-toplevel
         from googleapiclient.discovery import build  # pylint: disable=import-outside-toplevel
+        from httplib2 import Http  # pylint: disable=import-outside-toplevel
     except ImportError as exc:
         raise RuntimeError(
             "Google integration is optional; install the google extra with uv."
         ) from exc
 
+    authorized_http = AuthorizedHttp(credentials, http=Http(timeout=30))
     service = build(
-        "calendar", "v3", credentials=credentials, cache_discovery=False
+        "calendar", "v3", http=authorized_http, cache_discovery=False
     )
     items: list[dict[str, Any]] = []
     page_token: str | None = None
