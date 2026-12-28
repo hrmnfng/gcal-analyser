@@ -55,6 +55,13 @@ upstream style guide is authoritative if this document is unclear.
 - Do not bypass the pull-request workflow unless the user explicitly requests
   and confirms an emergency exception.
 
+## Hosted gotchas
+
+- Hosted analysis intentionally fetches the selected calendar year twice: once
+  for triage and once for final report generation. This small-group deployment
+  accepts that duplicate read-only API work to avoid adding persistent run-state
+  storage and keep the hosting setup lightweight.
+
 ## Hosted application safety
 
 - Never log OAuth tokens, session cookies, calendar titles, guest data, or raw

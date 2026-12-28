@@ -6,16 +6,20 @@ from pathlib import Path
 from typing import Any
 
 SCOPES = ["https://www.googleapis.com/auth/calendar.events.readonly"]
+CALENDAR_LIST_SCOPE = (
+    "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+)
 
 
 def fetch_events_with_credentials(
     credentials: Any,
     time_min: str | None,
     time_max: str | None,
+    calendar_ids: tuple[str, ...] = ("primary",),
 ) -> list[dict[str, Any]]:
-    """Fetch expanded events using supplied Google credentials."""
+    """Fetch expanded events from selected calendars."""
     # Load optional Google dependencies only when this integration is selected.
-    # pylint: disable=import-outside-toplevel
+    # pylint: disable=import-outside-toplevel,too-many-locals
     try:
         from google_auth_httplib2 import AuthorizedHttp  # pylint: disable=import-outside-toplevel
         from googleapiclient.discovery import build  # pylint: disable=import-outside-toplevel
@@ -30,25 +34,76 @@ def fetch_events_with_credentials(
         "calendar", "v3", http=authorized_http, cache_discovery=False
     )
     items: list[dict[str, Any]] = []
+    for calendar_id in calendar_ids:
+        page_token: str | None = None
+        while True:
+            request_args: dict[str, Any] = {
+                "calendarId": calendar_id,
+                "singleEvents": True,
+                "orderBy": "startTime",
+                "maxResults": 2500,
+                "pageToken": page_token,
+            }
+            if time_min:
+                request_args["timeMin"] = time_min
+            if time_max:
+                request_args["timeMax"] = time_max
+            response = service.events().list(**request_args).execute()  # pylint: disable=no-member
+            calendar_items = response.get("items", [])
+            if calendar_id == "primary":
+                items.extend(calendar_items)
+            else:
+                for item in calendar_items:
+                    normalized = dict(item)
+                    if normalized.get("id"):
+                        normalized["id"] = f"{calendar_id}:{normalized['id']}"
+                    if normalized.get("recurringEventId"):
+                        normalized["recurringEventId"] = (
+                            f"{calendar_id}:{normalized['recurringEventId']}"
+                        )
+                    items.append(normalized)
+            page_token = response.get("nextPageToken")
+            if not page_token:
+                break
+    return items
+
+
+def list_calendars_with_credentials(credentials: Any) -> list[dict[str, Any]]:
+    """List calendars available to the authorized Google account."""
+    # pylint: disable=import-outside-toplevel
+    try:
+        from google_auth_httplib2 import AuthorizedHttp  # pylint: disable=import-outside-toplevel
+        from googleapiclient.discovery import build  # pylint: disable=import-outside-toplevel
+        from httplib2 import Http  # pylint: disable=import-outside-toplevel
+    except ImportError as exc:
+        raise RuntimeError(
+            "Google integration is optional; install the google extra with uv."
+        ) from exc
+
+    service = build(
+        "calendar",
+        "v3",
+        http=AuthorizedHttp(credentials, http=Http(timeout=30)),
+        cache_discovery=False,
+    )
+    calendars: list[dict[str, Any]] = []
     page_token: str | None = None
     while True:
-        request_args: dict[str, Any] = {
-            "calendarId": "primary",
-            "singleEvents": True,
-            "orderBy": "startTime",
-            "maxResults": 2500,
-            "pageToken": page_token,
-        }
-        if time_min:
-            request_args["timeMin"] = time_min
-        if time_max:
-            request_args["timeMax"] = time_max
-        response = service.events().list(**request_args).execute()  # pylint: disable=no-member
-        items.extend(response.get("items", []))
+        # Google discovery resources expose calendarList dynamically.
+        response = (
+            service.calendarList()  # pylint: disable=no-member
+            .list(
+                maxResults=250,
+                pageToken=page_token,
+                showHidden=True,
+            )
+            .execute()
+        )
+        calendars.extend(response.get("items", []))
         page_token = response.get("nextPageToken")
         if not page_token:
             break
-    return items
+    return calendars
 
 
 def fetch_events(

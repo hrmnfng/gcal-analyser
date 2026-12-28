@@ -402,6 +402,7 @@ def _triage_payload(
             "fragmented_day_event_threshold": int(
                 config.get("fragmented_day_event_threshold", 8)
             ),
+            "calendar_ids": list(config.get("calendar_ids", ["primary"])),
         },
     }
 

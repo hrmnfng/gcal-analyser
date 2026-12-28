@@ -8,7 +8,6 @@ import html
 import json
 import logging
 import os
-import re
 import secrets
 import time as timer
 import uuid
@@ -35,8 +34,10 @@ from gcal_analyser.categorize import (
     load_config,
 )
 from gcal_analyser.google_calendar import (
+    CALENDAR_LIST_SCOPE,
     SCOPES,
     fetch_events_with_credentials,
+    list_calendars_with_credentials,
 )
 from gcal_analyser.models import CalendarEvent
 from gcal_analyser.render import render_html
@@ -47,12 +48,21 @@ from gcal_analyser.triage import (
     render_triage_html,
     validate_review_submission,
 )
+from gcal_analyser.web_setup import (
+    hosted_config_from_form as _hosted_config_from_form,
+)
+from gcal_analyser.web_setup import (
+    validate_hosted_config as _validate_hosted_config,
+)
 
 _LOGGER = logging.getLogger(__name__)
+logging.basicConfig(level=logging.INFO)
+_LOGGER.setLevel(logging.INFO)
 _SESSION_COOKIE = "gcal_session"
 _STATE_COOKIE = "gcal_oauth_state"
 _WEB_SCOPES = [
     *SCOPES,
+    CALENDAR_LIST_SCOPE,
     "openid",
     "https://www.googleapis.com/auth/userinfo.email",
 ]
@@ -100,7 +110,10 @@ async def add_security_headers(
     for name, value in _SECURITY_HEADERS.items():
         response.headers.setdefault(name, value)
     response.headers.setdefault("X-Request-ID", request_id)
-    _LOGGER.info(
+    log_request = (
+        _LOGGER.warning if response.status_code >= 400 else _LOGGER.info
+    )
+    log_request(
         "Hosted request completed request_id=%s method=%s path=%s "
         "status=%s duration_ms=%d",
         request_id,
@@ -399,146 +412,6 @@ def _load_config_for_year(
     return config
 
 
-def _validate_categories(value: Any) -> list[str]:
-    """Validate and normalize the hosted category list."""
-    if (
-        not isinstance(value, list)
-        or not 1 <= len(value) <= 24
-        or any(
-            not isinstance(category, str)
-            or not 1 <= len(category.strip()) <= 48
-            or not re.fullmatch(r"[\w .&+/'-]+", category.strip())
-            for category in value
-        )
-    ):
-        raise HTTPException(422, "Provide 1–24 valid shared categories.")
-    categories = [category.strip() for category in value]
-    if len(set(categories)) != len(categories):
-        raise HTTPException(422, "Shared categories must be unique.")
-    return categories
-
-
-def _validate_category_rules(
-    value: Any,
-    categories: list[str],
-) -> dict[str, list[str]]:
-    """Validate and normalize hosted category keyword rules."""
-    if not isinstance(value, dict) or len(value) > len(categories):
-        raise HTTPException(422, "Category rules must be an object.")
-    if set(value) - set(categories):
-        raise HTTPException(422, "A rule refers to an unknown category.")
-    normalized: dict[str, list[str]] = {}
-    for category, keywords in value.items():
-        if (
-            not isinstance(keywords, list)
-            or len(keywords) > 50
-            or any(
-                not isinstance(keyword, str)
-                or not keyword.strip()
-                or len(keyword.strip()) > 80
-                for keyword in keywords
-            )
-        ):
-            raise HTTPException(
-                422, "Each category may have up to 50 non-empty keywords."
-            )
-        normalized[category] = [keyword.strip() for keyword in keywords]
-    return normalized
-
-
-def _validate_hosted_config(value: Any) -> dict[str, Any]:
-    """Validate bounded per-run configuration submitted by a user."""
-    if not isinstance(value, dict):
-        raise HTTPException(422, "The setup configuration must be an object.")
-    allowed = {
-        "shared_categories",
-        "category_rules",
-        "timezone",
-        "fragmented_day_event_threshold",
-    }
-    if set(value) - allowed:
-        raise HTTPException(
-            422, "The setup configuration contains unknown fields."
-        )
-
-    normalized_categories = _validate_categories(value.get("shared_categories"))
-    normalized_rules = _validate_category_rules(
-        value.get("category_rules"), normalized_categories
-    )
-
-    timezone = value.get("timezone")
-    if not isinstance(timezone, str) or len(timezone) > 80:
-        raise HTTPException(422, "Choose a valid IANA timezone.")
-    try:
-        ZoneInfo(timezone)
-    except ZoneInfoNotFoundError as exc:
-        raise HTTPException(422, "Choose a valid IANA timezone.") from exc
-
-    threshold = value.get("fragmented_day_event_threshold")
-    if not isinstance(threshold, int) or isinstance(threshold, bool):
-        raise HTTPException(
-            422, "Fragmentation threshold must be a whole number."
-        )
-    if not 1 <= threshold <= 100:
-        raise HTTPException(
-            422, "Fragmentation threshold must be between 1 and 100."
-        )
-
-    return {
-        "shared_categories": normalized_categories,
-        "category_rules": normalized_rules,
-        "timezone": timezone,
-        "fragmented_day_event_threshold": threshold,
-    }
-
-
-def _hosted_config_from_form(body: bytes) -> dict[str, Any]:
-    """Parse the URL-encoded setup form into hosted configuration fields."""
-    if len(body) > 32_000:
-        raise HTTPException(413, "The setup request is too large.")
-    try:
-        values = parse_qs(body.decode("utf-8"), keep_blank_values=True)
-    except UnicodeDecodeError as exc:
-        raise HTTPException(400, "The setup form is not valid UTF-8.") from exc
-
-    categories = [
-        category.strip()
-        for category in values.get("shared_categories", [""])[0].split(",")
-        if category.strip()
-    ]
-    rules: dict[str, list[str]] = {}
-    for line in values.get("category_rules", [""])[0].splitlines():
-        if not line.strip():
-            continue
-        category, separator, keywords_text = line.partition("=")
-        category = category.strip()
-        if not separator or not category:
-            raise HTTPException(
-                422, "Each category-rule line must use category = keyword."
-            )
-        if category in rules:
-            raise HTTPException(422, "Each category rule may appear only once.")
-        rules[category] = [
-            keyword.strip()
-            for keyword in keywords_text.split(",")
-            if keyword.strip()
-        ]
-    try:
-        threshold = int(values.get("fragmented_day_event_threshold", ["8"])[0])
-    except (TypeError, ValueError) as exc:
-        raise HTTPException(
-            422, "Fragmentation threshold must be a whole number."
-        ) from exc
-    return _validate_hosted_config(
-        {
-            "shared_categories": categories,
-            "category_rules": rules,
-            "timezone": values.get("timezone", [""])[0].strip(),
-            "fragmented_day_event_threshold": threshold,
-        }
-    )
-
-
 def _time_bounds(config: dict[str, Any]) -> tuple[str, str]:
     """Convert a configured local date range into Google RFC3339 bounds."""
     zone = ZoneInfo(str(config["timezone"]))
@@ -557,7 +430,12 @@ def _events(
     time_min, time_max = _time_bounds(config)
     started = timer.perf_counter()
     try:
-        items = fetch_events_with_credentials(credentials, time_min, time_max)
+        items = fetch_events_with_credentials(
+            credentials,
+            time_min,
+            time_max,
+            tuple(config.get("calendar_ids", ["primary"])),
+        )
         events = [CalendarEvent.from_google(item) for item in items]
     except Exception as exc:  # pylint: disable=broad-exception-caught
         _LOGGER.error(
@@ -625,8 +503,8 @@ textarea:focus-visible {
   align-items: center; color: var(--indigo); font-weight: 800; }
 .eyebrow { margin-top: 48px; color: var(--violet); font-size: .78rem;
   font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
-h1 { margin: 10px 0 16px; color: var(--indigo); font-size: clamp(2.6rem,
-  8vw, 5.8rem); letter-spacing: -.065em; line-height: .96; }
+h1 { margin: 10px 0 16px; color: var(--indigo); font-size: clamp(2rem,
+  6vw, 4.6rem); letter-spacing: -.055em; line-height: 1.08; white-space: nowrap; }
 .lede { max-width: 670px; color: var(--muted); font-size: 1.1rem; }
 .card { margin: 28px 0; padding: clamp(20px, 4vw, 32px); border: 1px solid
   var(--purple-border); border-radius: 24px; background: var(--paper-surface);
@@ -645,7 +523,15 @@ summary { padding: 14px 16px; color: var(--indigo); font-weight: 800;
 .advanced-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 18px;
   padding: 0 16px 18px; }
 .field.wide, .form-actions { grid-column: 1 / -1; }
-label { color: var(--indigo); font-weight: 750; }
+fieldset { min-width: 0; margin: 0; padding: 14px 16px; border: 1px solid
+  var(--purple-border); border-radius: 14px; }
+legend, label { color: var(--indigo); font-weight: 750; }
+.calendar-list { display: grid; grid-template-columns: repeat(2, 1fr);
+  gap: 8px 16px; margin: 6px 0 10px; }
+.calendar-choice { display: flex; align-items: center; gap: 10px; padding: 10px;
+  border-radius: 10px; background: var(--purple-surface); }
+.calendar-choice input { width: auto; accent-color: var(--violet); }
+.calendar-choice span { overflow-wrap: anywhere; }
 input, textarea { width: 100%; padding: 12px 13px; border: 1px solid
   var(--purple-border); border-radius: 12px; background: var(--paper-surface);
   color: var(--ink); }
@@ -657,7 +543,7 @@ small, .muted { color: var(--muted); }
 .privacy { border-left: 4px solid var(--teal-ink); background: var(--teal-surface);
   border-radius: 8px; padding: 14px 18px; color: var(--teal-ink); }
 @media (max-width: 640px) {
-  .steps, .advanced-fields { grid-template-columns: 1fr; }
+  .steps, .advanced-fields, .calendar-list { grid-template-columns: 1fr; }
   .field.wide, .form-actions { grid-column: auto; }
   .brand { align-items: flex-start; }
 }
@@ -674,12 +560,48 @@ small, .muted { color: var(--muted); }
     return HTMLResponse(content, headers=_SECURITY_HEADERS)
 
 
+def _calendar_controls(credentials: Credentials) -> str:
+    """Render selectable calendars available to the signed-in user."""
+    try:
+        calendars = list_calendars_with_credentials(credentials)
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        _LOGGER.error(
+            "Google calendar-list fetch failed error_type=%s",
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            502, "Google calendars could not be loaded; sign in and try again."
+        ) from exc
+
+    choices = []
+    for calendar in calendars:
+        calendar_id = str(calendar.get("id", "")).strip()
+        if not calendar_id:
+            continue
+        name = str(calendar.get("summary", calendar_id)).strip() or calendar_id
+        primary = bool(calendar.get("primary")) or calendar_id == "primary"
+        checked = " checked" if primary else ""
+        choices.append(
+            '<label class="calendar-choice">'
+            f'<input type="checkbox" name="calendar_ids" '
+            f'value="{html.escape(calendar_id, quote=True)}"{checked}>'
+            f"<span>{html.escape(name)}"
+            f'{" <small>(primary)</small>" if primary else ""}</span></label>'
+        )
+    if not choices:
+        raise HTTPException(502, "Google did not return any usable calendars.")
+    _LOGGER.info(
+        "Google calendar list completed calendar_count=%d", len(choices)
+    )
+    return "".join(choices)
+
+
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request) -> HTMLResponse:
     """Show sign-in or the authorized per-run setup page."""
     try:
         settings = _settings()
-        email, _credentials = _session(request, settings)
+        email, credentials = _session(request, settings)
     except HTTPException as exc:
         if exc.status_code != 401:
             raise
@@ -704,6 +626,8 @@ def home(request: Request) -> HTMLResponse:
             "</p></div></main>",
         )
 
+    _refresh_credentials(credentials)
+    calendar_controls = _calendar_controls(credentials)
     config = _load_config_for_year(date.today().year)
     category_text = ", ".join(config["shared_categories"])
     rules_text = "\n".join(
@@ -721,17 +645,21 @@ setupForm.addEventListener('submit', () => {
     'Connecting to Google Calendar. Keep this tab open; large calendars can take a moment.';
 });
 """
-    return _page(
+    response = _page(
         "Set up your calendar analysis",
         '<header class="brand"><span>GCal Analyser</span>'
         '<a href="/auth/logout">Sign out</a></header>'
         '<main><div class="eyebrow">Google Calendar connected</div>'
-        "<h1>Shape your<br>analysis.</h1>"
+        "<h1>Shape your analysis.</h1>"
         f'<p class="lede">Signed in as <strong>{html.escape(email)}</strong>. '
         "Change any setup value below for this run. Your defaults remain "
         "unchanged.</p>"
         '<section class="card"><form id="setup-form" class="setup-form" '
         'action="/triage" method="post">'
+        '<fieldset class="field wide"><legend>Calendars to include</legend>'
+        f'<div class="calendar-list">{calendar_controls}</div>'
+        "<small>Select at least one. Only events from checked calendars and "
+        "the chosen year are requested.</small></fieldset>"
         '<div class="field"><label for="year">Calendar year</label>'
         f'<input id="year" name="year" type="number" min="2000" max="2100" '
         f'value="{date.today().year}" inputmode="numeric" required>'
@@ -773,6 +701,8 @@ setupForm.addEventListener('submit', () => {
         "before analysis.</p></main>",
         loading_script,
     )
+    _set_session_cookie(response, settings, email, credentials)
+    return response
 
 
 @app.get("/auth/login")
@@ -968,6 +898,7 @@ async def complete(request: Request) -> HTMLResponse:
     email, credentials = _session(request, settings)
     _refresh_credentials(credentials)
     config = _complete_run_config(payload)
+    config["self_email"] = email
     events = _events(credentials, config)
     categories = set(config["shared_categories"]) | {"misc"}
     submission = validate_review_submission(
@@ -978,8 +909,15 @@ async def complete(request: Request) -> HTMLResponse:
         _event_keys(events),
         submission,
     )
+    summary = build_summary(events, config, overrides)
+    _LOGGER.info(
+        "Hosted report completed event_count=%d excluded_count=%d year=%s",
+        summary["event_count"],
+        summary["excluded_event_count"],
+        config["date_from"][:4],
+    )
     response = HTMLResponse(
-        render_html(build_summary(events, config, overrides)),
+        render_html(summary),
         headers=_SECURITY_HEADERS,
     )
     _set_session_cookie(response, settings, email, credentials)
