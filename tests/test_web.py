@@ -24,6 +24,7 @@ from gcal_analyser.web import (
     _events,
     _hosted_config_from_form,
     _is_allowed_email,
+    _load_config_for_year,
     _set_session_cookie,
     _settings,
     _validate_hosted_config,
@@ -167,8 +168,7 @@ def test_web_setup_form_builds_dynamic_run_configuration() -> None:
     form = (
         b"shared_categories=health%2C+career&"
         b"category_rules=health+%3D+gym%2C+doctor%0Acareer+%3D+meeting&"
-        b"timezone=Europe%2FLondon&friend=Alex&"
-        b"fragmented_day_event_threshold=12"
+        b"timezone=Europe%2FLondon&fragmented_day_event_threshold=12"
     )
 
     config = _hosted_config_from_form(form)
@@ -180,7 +180,6 @@ def test_web_setup_form_builds_dynamic_run_configuration() -> None:
             "career": ["meeting"],
         },
         "timezone": "Europe/London",
-        "friend": "Alex",
         "fragmented_day_event_threshold": 12,
     }
 
@@ -202,7 +201,6 @@ def test_web_setup_rejects_invalid_dynamic_configuration(
         "shared_categories": ["health"],
         "category_rules": {"health": ["gym"]},
         "timezone": "Australia/Sydney",
-        "friend": "you",
         "fragmented_day_event_threshold": 8,
     }
     valid.update(changes)
@@ -237,6 +235,26 @@ def test_web_calendar_fetch_logs_error_type_without_sensitive_content(
     assert "private calendar payload" not in caplog.text
 
 
+def test_web_hosted_config_always_uses_you_profile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        web,
+        "load_config",
+        lambda _path: {
+            "shared_categories": ["health"],
+            "category_rules": {},
+            "timezone": "Australia/Sydney",
+            "friend": "custom-default",
+            "fragmented_day_event_threshold": 8,
+        },
+    )
+
+    config = _load_config_for_year(2026)
+
+    assert config["friend"] == "you"
+
+
 def test_web_signed_in_home_exposes_dynamic_setup_and_request_id(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -254,6 +272,9 @@ def test_web_signed_in_home_exposes_dynamic_setup_and_request_id(
     assert 'action="/triage" method="post"' in body
     assert 'name="shared_categories"' in body
     assert 'name="category_rules"' in body
+    assert "<details><summary>Advanced Configuration</summary>" in body
+    assert 'name="friend"' not in body
+    assert body.count("<small>") >= 4
     assert 'aria-live="polite"' in body
     assert response.headers["cache-control"] == "no-store"
 

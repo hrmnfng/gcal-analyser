@@ -399,7 +399,6 @@ def _triage_payload(
             "shared_categories": list(config["shared_categories"]),
             "category_rules": dict(config.get("category_rules", {})),
             "timezone": str(config.get("timezone", "Australia/Sydney")),
-            "friend": str(config.get("friend", "default")),
             "fragmented_day_event_threshold": int(
                 config.get("fragmented_day_event_threshold", 8)
             ),

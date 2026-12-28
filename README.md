@@ -85,8 +85,9 @@ The same `analyse` command accepts either `--input FILE` or `--google`. Google i
 The Vercel entrypoint is `gcal_analyser.web:app`. It exposes only the Google
 Calendar OAuth flow and uses the existing request-scoped analysis, triage, and
 report rendering code. After sign-in, the hosted setup page lets users choose
-the year, timezone, profile label, categories, and category keyword rules for
-that run. Setup values are validated server-side and are not persisted.
+the year, timezone, categories, and category keyword rules for that run. The
+hosted profile label remains "you". Setup values are validated server-side and
+are not persisted.
 
 1. Rotate any previously exposed OAuth secret. Do not reuse the desktop OAuth
    client for deployment.

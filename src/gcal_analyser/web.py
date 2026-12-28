@@ -389,6 +389,7 @@ def _load_config_for_year(
         ) from exc
     if hosted_changes is not None:
         config.update(_validate_hosted_config(hosted_changes))
+    config["friend"] = "you"
     config["date_from"] = f"{year:04d}-01-01"
     config["date_to"] = f"{year:04d}-12-31"
     try:
@@ -453,7 +454,6 @@ def _validate_hosted_config(value: Any) -> dict[str, Any]:
         "shared_categories",
         "category_rules",
         "timezone",
-        "friend",
         "fragmented_day_event_threshold",
     }
     if set(value) - allowed:
@@ -474,12 +474,6 @@ def _validate_hosted_config(value: Any) -> dict[str, Any]:
     except ZoneInfoNotFoundError as exc:
         raise HTTPException(422, "Choose a valid IANA timezone.") from exc
 
-    friend = value.get("friend")
-    if not isinstance(friend, str) or not 1 <= len(friend.strip()) <= 80:
-        raise HTTPException(
-            422, "Friend/profile text must contain 1–80 characters."
-        )
-
     threshold = value.get("fragmented_day_event_threshold")
     if not isinstance(threshold, int) or isinstance(threshold, bool):
         raise HTTPException(
@@ -494,7 +488,6 @@ def _validate_hosted_config(value: Any) -> dict[str, Any]:
         "shared_categories": normalized_categories,
         "category_rules": normalized_rules,
         "timezone": timezone,
-        "friend": friend.strip(),
         "fragmented_day_event_threshold": threshold,
     }
 
@@ -541,7 +534,6 @@ def _hosted_config_from_form(body: bytes) -> dict[str, Any]:
             "shared_categories": categories,
             "category_rules": rules,
             "timezone": values.get("timezone", [""])[0].strip(),
-            "friend": values.get("friend", [""])[0],
             "fragmented_day_event_threshold": threshold,
         }
     )
@@ -644,8 +636,14 @@ h1 { margin: 10px 0 16px; color: var(--indigo); font-size: clamp(2.6rem,
 .steps li { padding: 12px; border-radius: 14px; background: var(--purple-surface);
   color: var(--muted); font-size: .87rem; }
 .steps strong { display: block; color: var(--indigo); }
-.setup-form { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.setup-form { display: grid; grid-template-columns: 1fr; gap: 18px; }
 .field { display: grid; gap: 7px; }
+details { grid-column: 1 / -1; border: 1px solid var(--purple-border);
+  border-radius: 14px; background: var(--purple-surface); }
+summary { padding: 14px 16px; color: var(--indigo); font-weight: 800;
+  cursor: pointer; }
+.advanced-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 18px;
+  padding: 0 16px 18px; }
 .field.wide, .form-actions { grid-column: 1 / -1; }
 label { color: var(--indigo); font-weight: 750; }
 input, textarea { width: 100%; padding: 12px 13px; border: 1px solid
@@ -659,7 +657,7 @@ small, .muted { color: var(--muted); }
 .privacy { border-left: 4px solid var(--teal-ink); background: var(--teal-surface);
   border-radius: 8px; padding: 14px 18px; color: var(--teal-ink); }
 @media (max-width: 640px) {
-  .steps, .setup-form { grid-template-columns: 1fr; }
+  .steps, .advanced-fields { grid-template-columns: 1fr; }
   .field.wide, .form-actions { grid-column: auto; }
   .brand { align-items: flex-start; }
 }
@@ -737,17 +735,13 @@ setupForm.addEventListener('submit', () => {
         '<div class="field"><label for="year">Calendar year</label>'
         f'<input id="year" name="year" type="number" min="2000" max="2100" '
         f'value="{date.today().year}" inputmode="numeric" required>'
-        "<small>Includes that full year in the selected timezone.</small></div>"
-        '<div class="field"><label for="timezone">Timezone</label>'
-        f'<input id="timezone" name="timezone" type="text" maxlength="80" '
-        f'value="{html.escape(str(config["timezone"]))}" required '
-        'autocomplete="off"></div>'
+        "<small>Choose which 12-month calendar to analyse.</small></div>"
         '<div class="field wide"><label for="shared_categories">'
         "Shared categories</label>"
         '<input id="shared_categories" name="shared_categories" type="text" '
         f'value="{html.escape(category_text)}" maxlength="1000" required>'
-        "<small>Comma-separated. Add or remove categories for this run.</small>"
-        "</div>"
+        "<small>Comma-separated labels used to group reviewed events. Add or "
+        "remove categories for this run.</small></div>"
         '<div class="field wide"><label for="category_rules">Automatic '
         "keyword rules</label>"
         '<textarea id="category_rules" name="category_rules" maxlength="12000">'
@@ -755,14 +749,21 @@ setupForm.addEventListener('submit', () => {
         "<small>One line per category: <code>health = gym, dentist, "
         "therapy</code>. Leave a category off to use no automatic rule.</small>"
         "</div>"
-        '<div class="field"><label for="friend">Profile label</label>'
-        f'<input id="friend" name="friend" type="text" maxlength="80" '
-        f'value="{html.escape(str(config["friend"]))}" required></div>'
+        "<details><summary>Advanced Configuration</summary>"
+        '<div class="advanced-fields">'
+        '<div class="field"><label for="timezone">Timezone</label>'
+        f'<input id="timezone" name="timezone" type="text" maxlength="80" '
+        f'value="{html.escape(str(config["timezone"]))}" required '
+        'autocomplete="off"><small>Use an IANA timezone such as '
+        "Europe/London or Australia/Sydney. Dates and times are analysed in "
+        "this zone.</small></div>"
         '<div class="field"><label for="fragmented_day_event_threshold">'
         "Fragmented-day threshold</label>"
         '<input id="fragmented_day_event_threshold" '
         'name="fragmented_day_event_threshold" type="number" min="1" max="100" '
-        f'value="{config["fragmented_day_event_threshold"]}" required></div>'
+        f'value="{config["fragmented_day_event_threshold"]}" required>'
+        "<small>Flag a day as fragmented when it reaches this many distinct "
+        "timed events.</small></div></div></details>"
         '<div class="form-actions"><button type="submit">Load my '
         "calendar</button>"
         '<span id="setup-status" class="status" role="status" '

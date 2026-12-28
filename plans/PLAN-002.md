@@ -58,7 +58,7 @@ deferred until a storage service is explicitly approved.
   - [x] Timezone.
   - [x] Shared categories.
   - [x] Keyword rules per category.
-  - [x] Friend/profile value.
+  - [x] Fix hosted friend/profile value to `you` rather than exposing a field.
   - [x] Fragmented-day event threshold.
 - [x] Validate configuration server-side.
   - [x] Restrict timezone values to valid IANA zones.
