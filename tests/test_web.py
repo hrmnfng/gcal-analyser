@@ -25,6 +25,7 @@ from gcal_analyser.web import (
     _encrypt,
     _events,
     _hosted_config_from_form,
+    _validate_origin,
     _is_allowed_email,
     _load_config_for_year,
     _set_session_cookie,
@@ -203,6 +204,40 @@ def test_google_fetch_uses_only_selected_calendars(
     assert items[0]["id"] == "event-id"
     assert items[1]["id"] == "team@example.com:event-id"
     assert items[1]["recurringEventId"] == "team@example.com:series"
+
+
+def test_web_origin_accepts_current_vercel_preview_alias() -> None:
+    request = Request(
+        {
+            "type": "http",
+            "scheme": "http",
+            "server": ("internal.vercel", 80),
+            "headers": [
+                (b"origin", b"https://branch-preview.vercel.app"),
+                (b"x-forwarded-proto", b"https"),
+                (b"x-forwarded-host", b"branch-preview.vercel.app"),
+            ],
+        }
+    )
+
+    _validate_origin(request, SETTINGS)
+
+
+def test_web_origin_rejects_another_site() -> None:
+    request = Request(
+        {
+            "type": "http",
+            "path": "/triage",
+            "scheme": "https",
+            "server": ("branch-preview.vercel.app", 443),
+            "headers": [(b"origin", b"https://attacker.example")],
+        }
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        _validate_origin(request, SETTINGS)
+
+    assert exc_info.value.status_code == 403
 
 
 def test_web_setup_form_builds_dynamic_run_configuration() -> None:

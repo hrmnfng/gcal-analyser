@@ -796,9 +796,23 @@ def logout() -> RedirectResponse:
 
 
 def _validate_origin(request: Request, settings: WebSettings) -> None:
-    """Reject state-changing requests from an unconfigured origin."""
+    """Reject state-changing requests from another site origin."""
     origin = request.headers.get("origin")
-    if origin and origin != settings.origin:
+    if not origin:
+        return
+    forwarded_proto = request.headers.get("x-forwarded-proto")
+    forwarded_host = request.headers.get("x-forwarded-host")
+    request_origin = (
+        f"{forwarded_proto}://{forwarded_host}"
+        if forwarded_proto and forwarded_host
+        else f"{request.url.scheme}://{request.url.netloc}"
+    )
+    if origin not in {settings.origin, request_origin}:
+        _LOGGER.warning(
+            "Rejected cross-origin hosted request expected=%s request_id=%s",
+            request_origin,
+            getattr(request.state, "request_id", "unknown"),
+        )
         raise HTTPException(403, "The request origin is not permitted.")
 
 
