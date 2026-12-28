@@ -58,7 +58,7 @@ deferred until a storage service is explicitly approved.
   - [x] Timezone.
   - [x] Shared categories.
   - [x] Keyword rules per category.
-  - [x] Friend/profile value.
+  - [x] Fix hosted friend/profile value to `you` rather than exposing a field.
   - [x] Fragmented-day event threshold.
 - [x] Validate configuration server-side.
   - [x] Restrict timezone values to valid IANA zones.
@@ -78,9 +78,14 @@ deferred until a storage service is explicitly approved.
 - [x] Explain privacy boundary and that calendar data is not retained as a
   report/database.
 - [x] Add responsive layout and accessible focus/label/status states.
+- [x] Keep the setup headline on one line and prevent oversized line overlap.
 - [ ] Add clear states for signed out, signed in, expired session, failed
   Google fetch, and unavailable deployment configuration.
 - [x] Add loading feedback for calendar fetch and report generation.
+- [x] Add summary insights for common weekday/hour/window and attendee email
+  frequency/time.
+- [x] Let hosted users select which accessible calendars to include. Keep the
+  primary calendar selected by default and request only selected IDs.
 - [ ] Verify mobile layout without exposing event data in unnecessary browser
   history, URLs, or logs.
 
@@ -96,6 +101,10 @@ deferred until a storage service is explicitly approved.
 - [ ] Add timeout-risk warnings before hosted execution limits are reached.
 - [ ] Confirm Vercel log output is useful for diagnosing iOS/Mac reports.
 - [x] Add focused redaction checks for credential and Google failure content.
+- [x] Enable hosted INFO logging and emit warning-level entries for failed
+  requests while retaining request IDs and durations.
+- [x] Add privacy-safe completion totals to distinguish successful report
+  generation in Vercel logs.
 
 ## P1 — Session and cookie hardening
 

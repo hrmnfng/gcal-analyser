@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta, timezone
+import re
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -14,6 +15,53 @@ from gcal_analyser.categorize import (
     display_category,
 )
 from gcal_analyser.models import CalendarEvent
+
+_EMAIL_PATTERN = re.compile(
+    r"[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+",
+    flags=re.IGNORECASE,
+)
+_WEEKDAY_NAMES = (
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+)
+_WINDOW_NAMES = {
+    "morning": "Morning (06:00–11:59)",
+    "afternoon": "Afternoon (12:00–17:59)",
+    "evening": "Evening (18:00–21:59)",
+    "night": "Night (22:00–05:59)",
+}
+
+
+def _attendee_emails(attendees: tuple[str, ...]) -> set[str]:
+    """Extract normalized email identities from attendee labels."""
+    return {
+        match.group(0).casefold()
+        for attendee in attendees
+        for match in _EMAIL_PATTERN.finditer(attendee)
+    }
+
+
+def _activity_window(hour: int) -> str:
+    """Return the display label for a local start-hour window."""
+    if 6 <= hour < 12:
+        return _WINDOW_NAMES["morning"]
+    if 12 <= hour < 18:
+        return _WINDOW_NAMES["afternoon"]
+    if 18 <= hour < 22:
+        return _WINDOW_NAMES["evening"]
+    return _WINDOW_NAMES["night"]
+
+
+def _most_common(counter: Counter[Any]) -> tuple[Any, int] | None:
+    """Return one deterministic most-common item from a counter."""
+    if not counter:
+        return None
+    return min(counter.items(), key=lambda item: (-item[1], str(item[0])))
 
 
 def _count_overlaps(events: list[CalendarEvent]) -> int:
@@ -156,6 +204,11 @@ def build_summary(
     all_day_count = 0
     timed_count = 0
     day_counts: Counter[str] = Counter()
+    weekday_counts: Counter[str] = Counter()
+    start_hour_counts: Counter[int] = Counter()
+    window_counts: Counter[str] = Counter()
+    attendee_frequency: Counter[str] = Counter()
+    attendee_minutes: Counter[str] = Counter()
     for event in sorted(active_events, key=lambda item: item.start):
         category = assigned_categories[event.id]
         category_event_counts[category or "Uncategorized"] += 1
@@ -183,15 +236,24 @@ def build_summary(
                 "recurring": event.recurring_event_id is not None,
             }
         )
+        emails = _attendee_emails(event.attendees)
+        self_email = str(config.get("self_email", "")).casefold()
+        if self_email:
+            emails.discard(self_email)
+        attendee_frequency.update(emails)
         if event.all_day:
             all_day_count += 1
         else:
             timed_count += 1
             duration = event.duration_minutes or 0
             category_minutes[category] += duration
-            day_counts[
-                event.start.astimezone(target_zone).date().isoformat()
-            ] += 1
+            local_timed_start = event.start.astimezone(target_zone)
+            day_counts[local_timed_start.date().isoformat()] += 1
+            weekday_counts[_WEEKDAY_NAMES[local_timed_start.weekday()]] += 1
+            start_hour_counts[local_timed_start.hour] += 1
+            window_counts[_activity_window(local_timed_start.hour)] += 1
+            for email in emails:
+                attendee_minutes[email] += duration
 
     total_timed_minutes = sum(
         event.duration_minutes or 0
@@ -233,9 +295,14 @@ def build_summary(
     fragmented_days = sorted(
         day for day, count in day_counts.items() if count >= threshold
     )
+    most_common_weekday = _most_common(weekday_counts)
+    most_common_hour = _most_common(start_hour_counts)
+    most_common_window = _most_common(window_counts)
+    most_frequent_attendee = _most_common(attendee_frequency)
+    most_time_attendee = _most_common(attendee_minutes)
 
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "friend": str(config.get("friend", "default")),
         "timezone": str(config.get("timezone", "Australia/Sydney")),
         "date_from": date_from.isoformat() if date_from else None,
@@ -251,6 +318,50 @@ def build_summary(
         "uncategorized_event_minutes": int(round(uncategorized_minutes)),
         "uncategorized_event_hours": round(uncategorized_minutes / 60, 2),
         "categories": category_rows,
+        "activity_patterns": {
+            "most_common_weekday": (
+                {
+                    "label": most_common_weekday[0],
+                    "event_count": most_common_weekday[1],
+                }
+                if most_common_weekday
+                else None
+            ),
+            "most_common_hour": (
+                {
+                    "label": f"{most_common_hour[0]:02d}:00",
+                    "event_count": most_common_hour[1],
+                }
+                if most_common_hour
+                else None
+            ),
+            "most_common_window": (
+                {
+                    "label": most_common_window[0],
+                    "event_count": most_common_window[1],
+                }
+                if most_common_window
+                else None
+            ),
+        },
+        "attendee_patterns": {
+            "most_frequent": (
+                {
+                    "email": most_frequent_attendee[0],
+                    "event_count": most_frequent_attendee[1],
+                }
+                if most_frequent_attendee
+                else None
+            ),
+            "most_time": (
+                {
+                    "email": most_time_attendee[0],
+                    "minutes": int(round(most_time_attendee[1])),
+                }
+                if most_time_attendee
+                else None
+            ),
+        },
         "overlap_pair_count": _count_overlaps(active_events),
         "fragmented_day_count": len(fragmented_days),
         "notes": [
@@ -259,6 +370,10 @@ def build_summary(
                 "overlaps are flagged, not removed."
             ),
             "All-day events are counted separately from timed durations.",
+            (
+                "Activity patterns use local timed-event start times. "
+                "Attendee rankings use email addresses only."
+            ),
             "This local report includes event titles, times, and guests.",
         ],
     }

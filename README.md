@@ -84,9 +84,12 @@ The same `analyse` command accepts either `--input FILE` or `--google`. Google i
 
 The Vercel entrypoint is `gcal_analyser.web:app`. It exposes only the Google
 Calendar OAuth flow and uses the existing request-scoped analysis, triage, and
-report rendering code. After sign-in, the hosted setup page lets users choose
-the year, timezone, profile label, categories, and category keyword rules for
-that run. Setup values are validated server-side and are not persisted.
+report rendering code. After sign-in, the hosted setup page lists the user's
+accessible calendars. Users select which calendars to include, then choose the
+year, timezone, categories, and category keyword rules for that run. Only
+checked calendars and the selected year are requested from Google. The hosted
+profile label remains "you". Setup values are validated server-side and are not
+persisted.
 
 1. Rotate any previously exposed OAuth secret. Do not reuse the desktop OAuth
    client for deployment.
@@ -105,8 +108,9 @@ that run. Setup values are validated server-side and are not persisted.
    Google web OAuth client.
 7. Redeploy after changing environment variables.
 
-The hosted route requests `calendar.events.readonly`, `openid`, and the user's
-canonical `userinfo.email` scope. OAuth uses PKCE, and the authorization state
+The hosted route requests `calendar.events.readonly`,
+`calendar.calendarlist.readonly`, `openid`, and the user's canonical
+`userinfo.email` scope. OAuth uses PKCE, and the authorization state
 and code verifier are kept in a short-lived encrypted HttpOnly cookie. The
 email allow-list is checked during sign-in and on every use of the encrypted
 session cookie. OAuth tokens are also encrypted in an HttpOnly cookie;

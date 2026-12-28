@@ -148,6 +148,10 @@ th {
 td.title { max-width: 380px; color: var(--ink); font-weight: 700; }
 td small { display: block; color: var(--muted); font-weight: 400; }
 .excluded-row td { opacity: .6; }
+.needs-category select { border-color: #bd9135; background: var(--gold-surface);
+  color: var(--gold-ink); }
+.needs-category td.title { border-left: 5px solid var(--gold-border);
+  background: color-mix(in srgb, var(--gold-surface) 55%, white); }
 .exclude-control {
   width: 20px;
   min-width: 20px;
@@ -167,6 +171,8 @@ select {
   font: inherit;
 }
 option { background: var(--paper-surface); color: var(--ink); }
+select.needs-review { border-color: #bd9135; background: var(--gold-surface);
+  color: var(--gold-ink); font-weight: 700; }
 .empty { padding: 32px; color: var(--mist); text-align: center; }
 @media (max-width: 700px) {
   .month-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -399,10 +405,10 @@ def _triage_payload(
             "shared_categories": list(config["shared_categories"]),
             "category_rules": dict(config.get("category_rules", {})),
             "timezone": str(config.get("timezone", "Australia/Sydney")),
-            "friend": str(config.get("friend", "default")),
             "fragmented_day_event_threshold": int(
                 config.get("fragmented_day_event_threshold", 8)
             ),
+            "calendar_ids": list(config.get("calendar_ids", ["primary"])),
         },
     }
 

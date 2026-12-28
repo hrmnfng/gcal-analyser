@@ -47,11 +47,20 @@ upstream style guide is authoritative if this document is unclear.
 
 - Never commit or push changes directly to `main`.
 - Make changes on a feature or fix branch and open a pull request targeting
-  `main`.
+  protected `preview` first.
 - Allow repository checks and the Vercel Preview deployment to validate the
-  pull request before merging.
+  `preview` pull request before merging it.
+- Promote validated changes from `preview` to `main` only through a separate
+  pull request; never target `main` directly from a feature branch.
 - Do not bypass the pull-request workflow unless the user explicitly requests
   and confirms an emergency exception.
+
+## Hosted gotchas
+
+- Hosted analysis intentionally fetches the selected calendar year twice: once
+  for triage and once for final report generation. This small-group deployment
+  accepts that duplicate read-only API work to avoid adding persistent run-state
+  storage and keep the hosting setup lightweight.
 
 ## Hosted application safety
 

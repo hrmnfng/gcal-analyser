@@ -23,7 +23,8 @@ A local-first Python CLI that analyses a personal Google Calendar, supports ICS/
 
 ## Confirmed initial configuration
 
-- Shared categories: `relationships`, `friends`, `family`, `health`, `career`, `self-care`.
+- Shared categories: `relationships`, `family`, `health`, `career`,
+  `self-care`, `travel`.
 - Keep `Misc` as a separate fallback category.
 - Date range, friend profile, and target timezone are configurable rather than hard-coded.
 
