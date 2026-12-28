@@ -716,9 +716,15 @@ setupForm.addEventListener('submit', () => {
 def login(request: Request) -> RedirectResponse:
     """Start a Google OAuth authorization-code flow."""
     settings = _settings()
-    request_origin = f"{request.url.scheme}://{request.url.netloc}"
-    if request_origin != settings.origin:
-        return RedirectResponse(f"{settings.base_url}/auth/login")
+    candidates = _request_origin_candidates(request)
+    if settings.origin not in candidates:
+        _LOGGER.info(
+            "Redirecting OAuth login to configured origin request_id=%s",
+            getattr(request.state, "request_id", "unknown"),
+        )
+        return RedirectResponse(
+            f"{settings.base_url}/auth/login", status_code=302
+        )
     state = secrets.token_urlsafe(32)
     flow = _oauth_flow(settings)
     url, returned_state = flow.authorization_url(
@@ -727,7 +733,7 @@ def login(request: Request) -> RedirectResponse:
         prompt="consent",
         state=state,
     )
-    response = RedirectResponse(url)
+    response = RedirectResponse(url, status_code=302)
     response.set_cookie(
         _STATE_COOKIE,
         _remember_oauth_state(
@@ -802,14 +808,8 @@ def logout() -> RedirectResponse:
     return response
 
 
-def _validate_origin(request: Request, settings: WebSettings) -> None:
-    """Reject state-changing requests from another site origin."""
-    origin = request.headers.get("origin")
-    if not origin:
-        return
-    fetch_site = request.headers.get("sec-fetch-site")
-    if fetch_site == "same-origin":
-        return
+def _request_origin_candidates(request: Request) -> set[str]:
+    """Return public and forwarded origins represented by a Vercel request."""
     forwarded_proto = request.headers.get("x-forwarded-proto")
     forwarded_host = request.headers.get("x-forwarded-host")
     if forwarded_proto and forwarded_host:
@@ -824,7 +824,7 @@ def _validate_origin(request: Request, settings: WebSettings) -> None:
         else ""
     )
     request_origin = f"{request.scope.get('scheme', 'http')}://{request_host}"
-    candidates = {settings.origin, request_origin}
+    candidates = {request_origin}
     if forwarded_proto and forwarded_host:
         candidates.add(f"{forwarded_proto}://{forwarded_host}")
     host = request.headers.get("host")
@@ -833,6 +833,22 @@ def _validate_origin(request: Request, settings: WebSettings) -> None:
             f"{request.scope.get('scheme', 'http')}://"
             f"{host.split(',', 1)[0].strip()}"
         )
+    return candidates
+
+
+def _validate_origin(request: Request, settings: WebSettings) -> None:
+    """Reject state-changing requests from another site origin."""
+    origin = request.headers.get("origin")
+    if not origin:
+        return
+    fetch_site = request.headers.get("sec-fetch-site")
+    if fetch_site == "same-origin":
+        return
+    forwarded_host = request.headers.get("x-forwarded-host")
+    if forwarded_host:
+        forwarded_host = forwarded_host.split(",", maxsplit=1)[0].strip()
+    candidates = _request_origin_candidates(request) | {settings.origin}
+    request_origin = next(iter(candidates), "unknown")
     if origin not in candidates:
         _LOGGER.warning(
             "Rejected cross-origin hosted request origin=%s expected=%s "

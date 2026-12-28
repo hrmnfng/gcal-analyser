@@ -206,6 +206,37 @@ def test_google_fetch_uses_only_selected_calendars(
     assert items[1]["recurringEventId"] == "team@example.com:series"
 
 
+def test_web_login_uses_google_for_forwarded_production_origin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(web, "_settings", lambda: SETTINGS)
+    request = Request(
+        {
+            "type": "http",
+            "path": "/auth/login",
+            "scheme": "http",
+            "server": ("internal.vercel", 80),
+            "headers": [
+                (b"x-forwarded-proto", b"https"),
+                (b"x-forwarded-host", b"calendar.example.vercel.app"),
+            ],
+        }
+    )
+    authorization_url = "https://accounts.google.com/o/oauth2/auth?state=test"
+    flow = Mock()
+    flow.authorization_url.return_value = (authorization_url, "test")
+    flow.code_verifier = "verifier"
+    monkeypatch.setattr(web, "_oauth_flow", lambda *_args: flow)
+    monkeypatch.setattr(
+        web, "_remember_oauth_state", lambda *_args: "encrypted-state"
+    )
+
+    response = web.login(request)
+
+    assert response.status_code == 302
+    assert response.headers["location"] == authorization_url
+
+
 def test_web_origin_accepts_same_origin_fetch_metadata() -> None:
     request = Request(
         {
