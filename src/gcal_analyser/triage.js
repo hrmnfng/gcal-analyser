@@ -88,6 +88,10 @@ function renderMonth(month) {
     const row = document.createElement('tr');
     const isExcluded = excluded.has(entry.event_key);
     row.classList.toggle('excluded-row', isExcluded);
+    row.classList.toggle(
+      'needs-category',
+      !isExcluded && !assignments.get(entry.event_key)
+    );
 
     const title = document.createElement('td');
     title.className = 'title';
@@ -141,6 +145,7 @@ function renderMonth(month) {
       select.append(option);
     }
     select.value = assignments.get(entry.event_key) || '';
+    select.classList.toggle('needs-review', !select.value && !isExcluded);
 
     excludeCheckbox.addEventListener('change', () => {
       if (excludeCheckbox.checked) {
@@ -150,6 +155,14 @@ function renderMonth(month) {
       }
       select.disabled = excludeCheckbox.checked;
       row.classList.toggle('excluded-row', excludeCheckbox.checked);
+      row.classList.toggle(
+        'needs-category',
+        !excludeCheckbox.checked && !assignments.get(entry.event_key)
+      );
+      select.classList.toggle(
+        'needs-review',
+        !excludeCheckbox.checked && !assignments.get(entry.event_key)
+      );
       status.textContent = statusText(entry);
       renderMonthCards(activeYear);
       updateProgress();
@@ -160,6 +173,8 @@ function renderMonth(month) {
       excluded.delete(entry.event_key);
       excludeCheckbox.checked = false;
       select.disabled = false;
+      select.classList.toggle('needs-review', !select.value);
+      row.classList.toggle('needs-category', !select.value);
       if (select.value === (entry.suggested_category || '')) {
         changedCategories.delete(entry.event_key);
       } else {

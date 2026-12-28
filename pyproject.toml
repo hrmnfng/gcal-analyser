@@ -1,6 +1,6 @@
 [project]
 name = "gcal-analyser"
-version = "0.5.0"
+version = "0.6.0"
 description = "Local-first Google Calendar analytics and Wrapped-style reports"
 readme = "README.md"
 requires-python = ">=3.11"

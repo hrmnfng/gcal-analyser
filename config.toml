@@ -2,7 +2,7 @@ timezone = "Australia/Sydney"
 friend = "you"
 fragmented_day_event_threshold = 8
 
-shared_categories = ["relationships", "family", "health", "career", "self-care"]
+shared_categories = ["relationships", "family", "health", "career", "self-care", "travel"]
 
 [category_rules]
 relationships = ["date"]
@@ -10,3 +10,4 @@ family = ["family", "mum", "dad"]
 health = ["doctor", "dentist", "gym", "workout", "therapy", "nurse", "physio"]
 career = ["meeting", "1:1", "standup", "interview", "work", "office"]
 self-care = ["meditation", "reading", "walk", "journaling", "massage", "haircut", "salon", "nail"]
+travel = ["flight", "cruise", "airport"]
