@@ -235,6 +235,13 @@ def test_web_calendar_fetch_logs_error_type_without_sensitive_content(
     assert "private calendar payload" not in caplog.text
 
 
+def test_web_default_config_removes_friends_category() -> None:
+    config = _load_config_for_year(2026)
+
+    assert "friends" not in config["shared_categories"]
+    assert "friends" not in config["category_rules"]
+
+
 def test_web_hosted_config_always_uses_you_profile(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -272,6 +279,9 @@ def test_web_signed_in_home_exposes_dynamic_setup_and_request_id(
     assert 'action="/triage" method="post"' in body
     assert 'name="shared_categories"' in body
     assert 'name="category_rules"' in body
+    assert "<h1>Shape your analysis.</h1>" in body
+    assert "Shape your<br>analysis." not in body
+    assert "white-space: nowrap" in body
     assert "<details><summary>Advanced Configuration</summary>" in body
     assert 'name="friend"' not in body
     assert body.count("<small>") >= 4
@@ -299,3 +309,27 @@ def test_web_middleware_adds_private_request_id_headers() -> None:
     assert response.headers["x-request-id"]
     assert response.headers["cache-control"] == "no-store"
     assert response.headers["x-frame-options"] == "DENY"
+
+
+def test_web_middleware_logs_failed_request_context(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    request = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/complete",
+            "headers": [],
+            "scheme": "https",
+            "server": ("calendar.example", 443),
+        }
+    )
+
+    async def call_next(_request: Request) -> HTMLResponse:
+        return HTMLResponse("retry", status_code=502)
+
+    response = asyncio.run(web.add_security_headers(request, call_next))
+
+    assert response.headers["x-request-id"] in caplog.text
+    assert "path=/complete" in caplog.text
+    assert "status=502" in caplog.text

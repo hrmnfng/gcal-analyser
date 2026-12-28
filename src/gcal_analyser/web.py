@@ -49,6 +49,8 @@ from gcal_analyser.triage import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+logging.basicConfig(level=logging.INFO)
+_LOGGER.setLevel(logging.INFO)
 _SESSION_COOKIE = "gcal_session"
 _STATE_COOKIE = "gcal_oauth_state"
 _WEB_SCOPES = [
@@ -100,7 +102,10 @@ async def add_security_headers(
     for name, value in _SECURITY_HEADERS.items():
         response.headers.setdefault(name, value)
     response.headers.setdefault("X-Request-ID", request_id)
-    _LOGGER.info(
+    log_request = (
+        _LOGGER.warning if response.status_code >= 400 else _LOGGER.info
+    )
+    log_request(
         "Hosted request completed request_id=%s method=%s path=%s "
         "status=%s duration_ms=%d",
         request_id,
@@ -625,8 +630,8 @@ textarea:focus-visible {
   align-items: center; color: var(--indigo); font-weight: 800; }
 .eyebrow { margin-top: 48px; color: var(--violet); font-size: .78rem;
   font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
-h1 { margin: 10px 0 16px; color: var(--indigo); font-size: clamp(2.6rem,
-  8vw, 5.8rem); letter-spacing: -.065em; line-height: .96; }
+h1 { margin: 10px 0 16px; color: var(--indigo); font-size: clamp(2rem,
+  6vw, 4.6rem); letter-spacing: -.055em; line-height: 1.08; white-space: nowrap; }
 .lede { max-width: 670px; color: var(--muted); font-size: 1.1rem; }
 .card { margin: 28px 0; padding: clamp(20px, 4vw, 32px); border: 1px solid
   var(--purple-border); border-radius: 24px; background: var(--paper-surface);
@@ -726,7 +731,7 @@ setupForm.addEventListener('submit', () => {
         '<header class="brand"><span>GCal Analyser</span>'
         '<a href="/auth/logout">Sign out</a></header>'
         '<main><div class="eyebrow">Google Calendar connected</div>'
-        "<h1>Shape your<br>analysis.</h1>"
+        "<h1>Shape your analysis.</h1>"
         f'<p class="lede">Signed in as <strong>{html.escape(email)}</strong>. '
         "Change any setup value below for this run. Your defaults remain "
         "unchanged.</p>"
@@ -978,8 +983,15 @@ async def complete(request: Request) -> HTMLResponse:
         _event_keys(events),
         submission,
     )
+    summary = build_summary(events, config, overrides)
+    _LOGGER.info(
+        "Hosted report completed event_count=%d excluded_count=%d year=%s",
+        summary["event_count"],
+        summary["excluded_event_count"],
+        config["date_from"][:4],
+    )
     response = HTMLResponse(
-        render_html(build_summary(events, config, overrides)),
+        render_html(summary),
         headers=_SECURITY_HEADERS,
     )
     _set_session_cookie(response, settings, email, credentials)

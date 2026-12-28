@@ -215,6 +215,65 @@ def test_uncategorized_events_are_excluded_from_summary_by_default() -> None:
     assert summary["timed_event_minutes"] == 0
 
 
+def test_summary_includes_activity_and_email_attendee_patterns() -> None:
+    events = [
+        CalendarEvent.from_google(
+            {
+                "id": event_id,
+                "summary": "Planning meeting",
+                "start": {"dateTime": start},
+                "end": {"dateTime": end},
+                "attendees": attendees,
+            }
+        )
+        for event_id, start, end, attendees in (
+            (
+                "one",
+                "2026-01-05T14:00:00+00:00",
+                "2026-01-05T14:30:00+00:00",
+                [{"email": "alex@example.com"}],
+            ),
+            (
+                "two",
+                "2026-01-06T14:00:00+00:00",
+                "2026-01-06T14:30:00+00:00",
+                [{"email": "alex@example.com"}],
+            ),
+            (
+                "three",
+                "2026-01-06T14:30:00+00:00",
+                "2026-01-06T16:30:00+00:00",
+                [
+                    {"email": "alex@example.com"},
+                    {"displayName": "Blair", "email": "blair@example.com"},
+                ],
+            ),
+            (
+                "four",
+                "2026-01-06T15:00:00+00:00",
+                "2026-01-06T17:00:00+00:00",
+                [{"email": "blair@example.com"}],
+            ),
+        )
+    ]
+
+    summary = build_summary(events, CONFIG)
+
+    assert summary["activity_patterns"] == {
+        "most_common_weekday": {"label": "Tuesday", "event_count": 3},
+        "most_common_hour": {"label": "09:00", "event_count": 3},
+        "most_common_window": {
+            "label": "Morning (06:00–11:59)",
+            "event_count": 4,
+        },
+    }
+    assert summary["attendee_patterns"] == {
+        "most_frequent": {"email": "alex@example.com", "event_count": 3},
+        "most_time": {"email": "blair@example.com", "minutes": 240},
+    }
+    assert "alex@example.com" in render_html(summary)
+
+
 def test_category_breakdown_contains_every_included_event_and_guest() -> None:
     events = [
         CalendarEvent.from_google(

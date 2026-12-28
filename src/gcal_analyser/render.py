@@ -98,6 +98,10 @@ h1 {
   letter-spacing: -.04em;
 }
 .metric-label { margin-top: 12px; color: var(--muted); }
+.insight-card { min-width: 0; background: var(--paper-surface); }
+.insight-value { overflow-wrap: anywhere; color: var(--indigo);
+  font-size: clamp(1.25rem, 3vw, 2rem); font-weight: 800;
+  letter-spacing: -.035em; line-height: 1.15; }
 h2 { margin: 0 0 20px; font-size: 1.75rem; letter-spacing: -.04em; }
 .category-list, .notes { padding: 0; list-style: none; }
 .category { margin: 16px 0; }
@@ -207,6 +211,17 @@ def format_duration(minutes: int | float) -> str:
     return " ".join(parts)
 
 
+def _insight_card(label: str, value: Any, detail: str = "") -> str:
+    """Render one compact activity or attendee insight card."""
+    detail_html = f" · {html.escape(detail)}" if detail else ""
+    return (
+        '<div class="card insight-card">'
+        f'<div class="insight-value">{html.escape(str(value))}</div>'
+        f'<div class="metric-label">{html.escape(label)}{detail_html}'
+        "</div></div>"
+    )
+
+
 def render_html(summary: dict[str, Any]) -> str:
     """Render the local summary with event details in each category."""
     # Keep markup and metadata together for a stable report export.
@@ -269,6 +284,59 @@ def render_html(summary: dict[str, Any]) -> str:
     date_to = summary.get("date_to")
     uncategorized_count = int(summary.get("uncategorized_event_count", 0))
     uncategorized_label = "event" if uncategorized_count == 1 else "events"
+    activity = summary.get("activity_patterns", {})
+    attendee_patterns = summary.get("attendee_patterns", {})
+    insight_rows = []
+    activity_items = (
+        (
+            "Most active weekday",
+            activity.get("most_common_weekday"),
+            "event_count",
+        ),
+        ("Most active hour", activity.get("most_common_hour"), "event_count"),
+        (
+            "Most active window",
+            activity.get("most_common_window"),
+            "event_count",
+        ),
+    )
+    for label, item, count_key in activity_items:
+        value = (
+            item.get("label") if isinstance(item, dict) else "No timed events"
+        )
+        detail = (
+            f"{item[count_key]} timed events" if isinstance(item, dict) else ""
+        )
+        insight_rows.append(_insight_card(label, value, detail))
+
+    frequent = attendee_patterns.get("most_frequent")
+    most_time = attendee_patterns.get("most_time")
+    frequent_value = (
+        frequent.get("email")
+        if isinstance(frequent, dict)
+        else "No guest email data"
+    )
+    frequent_detail = (
+        f"{frequent['event_count']} shared events"
+        if isinstance(frequent, dict)
+        else ""
+    )
+    time_value = (
+        most_time.get("email")
+        if isinstance(most_time, dict)
+        else "No guest email data"
+    )
+    time_detail = (
+        format_duration(most_time.get("minutes", 0))
+        if isinstance(most_time, dict)
+        else ""
+    )
+    for label, value, detail in (
+        ("Most frequent attendee email", frequent_value, frequent_detail),
+        ("Most time with attendee email", time_value, time_detail),
+    ):
+        insight_rows.append(_insight_card(label, value, detail))
+    insight_html = "".join(insight_rows)
     period = ""
     if date_from or date_to:
         period = (
@@ -310,6 +378,9 @@ def render_html(summary: dict[str, Any]) -> str:
         '<div class="card metric-card-excluded"><div class="metric">'
         f"{int(summary.get('excluded_event_count', 0)):,}</div>"
         '<div class="metric-label">events excluded in triage</div></div>',
+        "</section>",
+        '<section class="grid" aria-label="Activity patterns">',
+        insight_html,
         "</section>",
         '<section class="grid">',
         '<article class="card chart-card"><h2>Where your calendar went</h2>',
