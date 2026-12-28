@@ -35,6 +35,14 @@ upstream style guide is authoritative if this document is unclear.
 - Treat these files as local secrets. Configure deployments only through
   provider-managed environment variables or interactive secret prompts.
 
+## Planning documents
+
+- Keep implementation plans and TODO/action plans in `plans/`.
+- Name plans with an incrementing uppercase sequence, such as `PLAN-001.md`.
+- Every plan must start with YAML frontmatter containing `date` in ISO
+  `YYYY-MM-DD` format and a concise `intention`.
+- Do not recreate root-level `PLAN.md` or `TODO.md` files.
+
 ## Git and deployment workflow
 
 - Never commit or push changes directly to `main`.
