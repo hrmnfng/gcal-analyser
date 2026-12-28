@@ -807,6 +807,9 @@ def _validate_origin(request: Request, settings: WebSettings) -> None:
     origin = request.headers.get("origin")
     if not origin:
         return
+    fetch_site = request.headers.get("sec-fetch-site")
+    if fetch_site == "same-origin":
+        return
     forwarded_proto = request.headers.get("x-forwarded-proto")
     forwarded_host = request.headers.get("x-forwarded-host")
     if forwarded_proto and forwarded_host:
@@ -833,12 +836,14 @@ def _validate_origin(request: Request, settings: WebSettings) -> None:
     if origin not in candidates:
         _LOGGER.warning(
             "Rejected cross-origin hosted request origin=%s expected=%s "
-            "configured=%s forwarded_host=%s host=%s request_id=%s",
+            "configured=%s forwarded_host=%s host=%s fetch_site=%s "
+            "request_id=%s",
             origin,
             request_origin,
             settings.origin,
             forwarded_host,
             request.headers.get("host"),
+            fetch_site,
             getattr(request.state, "request_id", "unknown"),
         )
         raise HTTPException(403, "The request origin is not permitted.")

@@ -206,6 +206,23 @@ def test_google_fetch_uses_only_selected_calendars(
     assert items[1]["recurringEventId"] == "team@example.com:series"
 
 
+def test_web_origin_accepts_same_origin_fetch_metadata() -> None:
+    request = Request(
+        {
+            "type": "http",
+            "path": "/triage",
+            "scheme": "https",
+            "server": ("internal.vercel", 443),
+            "headers": [
+                (b"origin", b"https://unique-preview-deployment.vercel.app"),
+                (b"sec-fetch-site", b"same-origin"),
+            ],
+        }
+    )
+
+    _validate_origin(request, SETTINGS)
+
+
 def test_web_origin_accepts_current_vercel_preview_alias() -> None:
     request = Request(
         {
