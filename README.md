@@ -141,6 +141,20 @@ Do not initiate sign-in from Preview when `APP_BASE_URL` points to Production:
 the application redirects sign-in to the configured origin so its encrypted
 state cookie and callback remain on the same deployment environment.
 
+### Hosted browser gotchas
+
+- A sign-in CSP error involving `form-action` is a browser-engine/security-policy
+  issue, not an Intel Mac, Apple Silicon, Windows, or mobile OS issue. Chrome and
+  Edge use Chromium and may block the Google OAuth form redirect when the server
+  policy remains too strict. Firefox can complete the same flow without showing
+  the same failure.
+- The hosted CSP permits forms to target the current origin and exactly
+  `https://accounts.google.com`; it must not be broadened to arbitrary external
+  form targets.
+- When investigating differences between browsers, first confirm the deployed
+  environment and response headers. Cached pages or an existing session can
+  bypass a new OAuth attempt and make one browser appear unaffected.
+
 ## Generated files
 
 - **Input/state:** `config.toml` is the editable configuration; `triaged-categories.csv` stores manual categories and exclusions. A local Google OAuth run may additionally create `token.json` beside the executable or project files when credentials are supplied.
