@@ -1,3 +1,9 @@
+---
+date: 2026-12-28
+intention: Track hosted Vercel UX, configuration, reliability, logging, and
+deployment optimisation work.
+---
+
 # PLAN-002 — Hosted Vercel Optimisation
 
 Scope: improve hosted UX, configuration, reliability, observability, and

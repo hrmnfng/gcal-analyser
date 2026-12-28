@@ -1,3 +1,9 @@
+---
+date: 2026-12-28
+intention: Document the original local-first product scope, architecture,
+and implementation plan.
+---
+
 # PLAN-001 — GCal Analyser Implementation
 
 ## Product goal
