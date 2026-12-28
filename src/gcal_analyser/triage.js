@@ -24,6 +24,10 @@ const years = [...new Set(months.map((month) => month.slice(0, 4)))];
 let activeYear = years[years.length - 1] || String(new Date().getFullYear());
 let activeMonth = '';
 
+function clearElement(element) {
+  while (element.firstChild) element.removeChild(element.firstChild);
+}
+
 function formatDuration(minutes) {
   if (!minutes) return 'All day / not timed';
   const hours = Math.floor(minutes / 60);
@@ -61,7 +65,7 @@ function statusText(entry) {
   }
   if (selection !== entry.suggested_category) {
     const category = categories.find((item) => item.value === selection);
-    return `Manual selection: ${category?.label || selection}`;
+    return `Manual selection: ${category ? category.label : selection}`;
   }
   if (entry.source === 'rule') {
     return `Auto rule: ${entry.suggested_label} · confirm or change`;
@@ -77,7 +81,7 @@ function renderMonth(month) {
   const [year, monthNumber] = month.split('-');
   const monthEntries = entriesForMonth(month);
   monthHeading.textContent = `${monthNames[Number(monthNumber) - 1]} ${year}`;
-  tbody.replaceChildren();
+  clearElement(tbody);
   monthEmpty.hidden = monthEntries.length > 0;
 
   for (const entry of monthEntries) {
@@ -176,7 +180,7 @@ function renderMonth(month) {
 
 function renderMonthCards(year) {
   activeYear = year;
-  monthGrid.replaceChildren();
+  clearElement(monthGrid);
   for (let monthNumber = 1; monthNumber <= 12; monthNumber += 1) {
     const month = `${year}-${String(monthNumber).padStart(2, '0')}`;
     const monthEntries = entriesForMonth(month);
@@ -259,12 +263,20 @@ document.querySelector('#proceed').addEventListener('click', async () => {
   button.textContent = 'Preparing summary…';
   document.querySelector('#progress').textContent =
     'Sending reviewed choices to the analysis service…';
+  const controller = typeof AbortController === 'function'
+    ? new AbortController()
+    : null;
+  const timeout = controller
+    ? window.setTimeout(() => controller.abort(), 120000)
+    : null;
   try {
     const response = await fetch('/complete', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
+      signal: controller ? controller.signal : undefined,
       body: JSON.stringify({
         year: payload.year,
+        config: payload.config,
         categories: Object.fromEntries(assignments),
         excluded: [...finalExcluded],
         changed: [...changedCategories],
@@ -284,7 +296,12 @@ document.querySelector('#proceed').addEventListener('click', async () => {
   } catch (error) {
     button.disabled = false;
     button.textContent = 'Proceed to summary analysis';
+    const message = error.name === 'AbortError'
+      ? 'The request timed out. Your choices are preserved; try again.'
+      : error.message;
     document.querySelector('#progress').textContent =
-      `Could not continue: ${error.message}`;
+      `Could not continue: ${message}`;
+  } finally {
+    window.clearTimeout(timeout);
   }
 });

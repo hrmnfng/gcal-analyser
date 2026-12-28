@@ -35,6 +35,14 @@ upstream style guide is authoritative if this document is unclear.
 - Treat these files as local secrets. Configure deployments only through
   provider-managed environment variables or interactive secret prompts.
 
+## Planning documents
+
+- Keep implementation plans and TODO/action plans in `plans/`.
+- Name plans with an incrementing uppercase sequence, such as `PLAN-001.md`.
+- Every plan must start with YAML frontmatter containing `date` in ISO
+  `YYYY-MM-DD` format and a concise `intention`.
+- Do not recreate root-level `PLAN.md` or `TODO.md` files.
+
 ## Git and deployment workflow
 
 - Never commit or push changes directly to `main`.
@@ -44,3 +52,15 @@ upstream style guide is authoritative if this document is unclear.
   pull request before merging.
 - Do not bypass the pull-request workflow unless the user explicitly requests
   and confirms an emergency exception.
+
+## Hosted application safety
+
+- Never log OAuth tokens, session cookies, calendar titles, guest data, or raw
+  Google API payloads. Keep hosted logs operational and privacy-safe.
+- Keep calendar events and reports request-scoped. Any persistent hosted run
+  storage requires explicit short expiry, encryption, and a documented cleanup
+  boundary.
+- Changes to OAuth scopes, cookie behavior, `APP_BASE_URL`, or Vercel runtime
+  configuration require focused security and deployment tests.
+- Validate Preview and Production origins, environment variables, and Google
+  callback registrations separately before testing OAuth.

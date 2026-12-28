@@ -8,13 +8,16 @@ import html
 import json
 import logging
 import os
+import re
 import secrets
+import time as timer
+import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
-from zoneinfo import ZoneInfo
+from urllib.parse import parse_qs, urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import FastAPI, HTTPException, Request
@@ -38,6 +41,7 @@ from gcal_analyser.google_calendar import (
 from gcal_analyser.models import CalendarEvent
 from gcal_analyser.render import render_html
 from gcal_analyser.resources import package_text
+from gcal_analyser.theme import SHARED_THEME_CSS
 from gcal_analyser.triage import (
     merge_review_decisions,
     render_triage_html,
@@ -77,10 +81,34 @@ async def add_security_headers(
     request: Request,
     call_next: Any,
 ) -> Response:
-    """Apply privacy and browser-isolation headers to every response."""
-    response = await call_next(request)
+    """Add request observability and privacy headers to every response."""
+    request_id = uuid.uuid4().hex
+    request.state.request_id = request_id
+    started = timer.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        _LOGGER.error(
+            "Hosted request failed request_id=%s method=%s path=%s "
+            "error_type=%s",
+            request_id,
+            request.method,
+            request.url.path,
+            type(exc).__name__,
+        )
+        raise
     for name, value in _SECURITY_HEADERS.items():
         response.headers.setdefault(name, value)
+    response.headers.setdefault("X-Request-ID", request_id)
+    _LOGGER.info(
+        "Hosted request completed request_id=%s method=%s path=%s "
+        "status=%s duration_ms=%d",
+        request_id,
+        request.method,
+        request.url.path,
+        response.status_code,
+        round((timer.perf_counter() - started) * 1000),
+    )
     return response
 
 
@@ -254,12 +282,21 @@ def _set_session_cookie(
     credentials: Credentials,
 ) -> None:
     """Store refreshed Google credentials in an encrypted HttpOnly cookie."""
+    encoded = _encrypt(
+        settings,
+        {"email": email, "credentials": credentials.to_json()},
+    )
+    if len(encoded) > 3_800:
+        _LOGGER.error(
+            "Encrypted session cookie exceeds safe browser limit bytes=%d",
+            len(encoded),
+        )
+        raise HTTPException(
+            503, "The Google session is too large; sign in again and retry."
+        )
     response.set_cookie(
         _SESSION_COOKIE,
-        _encrypt(
-            settings,
-            {"email": email, "credentials": credentials.to_json()},
-        ),
+        encoded,
         max_age=86_400,
         httponly=True,
         secure=settings.secure_cookies,
@@ -320,21 +357,194 @@ def _oauth_attempt(
 
 def _refresh_credentials(credentials: Credentials) -> None:
     """Refresh an expired Google session when a refresh token is available."""
-    if credentials.expired and credentials.refresh_token:
-        credentials.refresh(GoogleRequest())
+    try:
+        if credentials.expired and credentials.refresh_token:
+            credentials.refresh(GoogleRequest())
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        _LOGGER.warning(
+            "Google credential refresh failed error_type=%s",
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            401, "Google authorization expired; sign in again."
+        ) from exc
     if not credentials.valid:
         raise HTTPException(401, "Google authorization expired; sign in again.")
 
 
-def _load_config_for_year(year: int) -> dict[str, Any]:
-    """Load project configuration and constrain it to a valid calendar year."""
+def _load_config_for_year(
+    year: int,
+    hosted_changes: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Load and validate hosted configuration for one calendar year."""
     if not 2000 <= year <= 2100:
         raise HTTPException(422, "Choose a year between 2000 and 2100.")
     config_path = Path(__file__).resolve().parents[2] / "config.toml"
-    config = load_config(config_path)
+    try:
+        config = load_config(config_path)
+    except (OSError, ValueError) as exc:
+        _LOGGER.exception("Hosted configuration could not be loaded.")
+        raise HTTPException(
+            503, "Calendar configuration is unavailable."
+        ) from exc
+    if hosted_changes is not None:
+        config.update(_validate_hosted_config(hosted_changes))
     config["date_from"] = f"{year:04d}-01-01"
     config["date_to"] = f"{year:04d}-12-31"
+    try:
+        ZoneInfo(str(config["timezone"]))
+    except ZoneInfoNotFoundError as exc:
+        raise HTTPException(422, "Choose a valid IANA timezone.") from exc
     return config
+
+
+def _validate_categories(value: Any) -> list[str]:
+    """Validate and normalize the hosted category list."""
+    if (
+        not isinstance(value, list)
+        or not 1 <= len(value) <= 24
+        or any(
+            not isinstance(category, str)
+            or not 1 <= len(category.strip()) <= 48
+            or not re.fullmatch(r"[\w .&+/'-]+", category.strip())
+            for category in value
+        )
+    ):
+        raise HTTPException(422, "Provide 1–24 valid shared categories.")
+    categories = [category.strip() for category in value]
+    if len(set(categories)) != len(categories):
+        raise HTTPException(422, "Shared categories must be unique.")
+    return categories
+
+
+def _validate_category_rules(
+    value: Any,
+    categories: list[str],
+) -> dict[str, list[str]]:
+    """Validate and normalize hosted category keyword rules."""
+    if not isinstance(value, dict) or len(value) > len(categories):
+        raise HTTPException(422, "Category rules must be an object.")
+    if set(value) - set(categories):
+        raise HTTPException(422, "A rule refers to an unknown category.")
+    normalized: dict[str, list[str]] = {}
+    for category, keywords in value.items():
+        if (
+            not isinstance(keywords, list)
+            or len(keywords) > 50
+            or any(
+                not isinstance(keyword, str)
+                or not keyword.strip()
+                or len(keyword.strip()) > 80
+                for keyword in keywords
+            )
+        ):
+            raise HTTPException(
+                422, "Each category may have up to 50 non-empty keywords."
+            )
+        normalized[category] = [keyword.strip() for keyword in keywords]
+    return normalized
+
+
+def _validate_hosted_config(value: Any) -> dict[str, Any]:
+    """Validate bounded per-run configuration submitted by a user."""
+    if not isinstance(value, dict):
+        raise HTTPException(422, "The setup configuration must be an object.")
+    allowed = {
+        "shared_categories",
+        "category_rules",
+        "timezone",
+        "friend",
+        "fragmented_day_event_threshold",
+    }
+    if set(value) - allowed:
+        raise HTTPException(
+            422, "The setup configuration contains unknown fields."
+        )
+
+    normalized_categories = _validate_categories(value.get("shared_categories"))
+    normalized_rules = _validate_category_rules(
+        value.get("category_rules"), normalized_categories
+    )
+
+    timezone = value.get("timezone")
+    if not isinstance(timezone, str) or len(timezone) > 80:
+        raise HTTPException(422, "Choose a valid IANA timezone.")
+    try:
+        ZoneInfo(timezone)
+    except ZoneInfoNotFoundError as exc:
+        raise HTTPException(422, "Choose a valid IANA timezone.") from exc
+
+    friend = value.get("friend")
+    if not isinstance(friend, str) or not 1 <= len(friend.strip()) <= 80:
+        raise HTTPException(
+            422, "Friend/profile text must contain 1–80 characters."
+        )
+
+    threshold = value.get("fragmented_day_event_threshold")
+    if not isinstance(threshold, int) or isinstance(threshold, bool):
+        raise HTTPException(
+            422, "Fragmentation threshold must be a whole number."
+        )
+    if not 1 <= threshold <= 100:
+        raise HTTPException(
+            422, "Fragmentation threshold must be between 1 and 100."
+        )
+
+    return {
+        "shared_categories": normalized_categories,
+        "category_rules": normalized_rules,
+        "timezone": timezone,
+        "friend": friend.strip(),
+        "fragmented_day_event_threshold": threshold,
+    }
+
+
+def _hosted_config_from_form(body: bytes) -> dict[str, Any]:
+    """Parse the URL-encoded setup form into hosted configuration fields."""
+    if len(body) > 32_000:
+        raise HTTPException(413, "The setup request is too large.")
+    try:
+        values = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+    except UnicodeDecodeError as exc:
+        raise HTTPException(400, "The setup form is not valid UTF-8.") from exc
+
+    categories = [
+        category.strip()
+        for category in values.get("shared_categories", [""])[0].split(",")
+        if category.strip()
+    ]
+    rules: dict[str, list[str]] = {}
+    for line in values.get("category_rules", [""])[0].splitlines():
+        if not line.strip():
+            continue
+        category, separator, keywords_text = line.partition("=")
+        category = category.strip()
+        if not separator or not category:
+            raise HTTPException(
+                422, "Each category-rule line must use category = keyword."
+            )
+        if category in rules:
+            raise HTTPException(422, "Each category rule may appear only once.")
+        rules[category] = [
+            keyword.strip()
+            for keyword in keywords_text.split(",")
+            if keyword.strip()
+        ]
+    try:
+        threshold = int(values.get("fragmented_day_event_threshold", ["8"])[0])
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            422, "Fragmentation threshold must be a whole number."
+        ) from exc
+    return _validate_hosted_config(
+        {
+            "shared_categories": categories,
+            "category_rules": rules,
+            "timezone": values.get("timezone", [""])[0].strip(),
+            "friend": values.get("friend", [""])[0],
+            "fragmented_day_event_threshold": threshold,
+        }
+    )
 
 
 def _time_bounds(config: dict[str, Any]) -> tuple[str, str]:
@@ -353,8 +563,28 @@ def _events(
 ) -> list[CalendarEvent]:
     """Fetch and normalize a user's events without persisting data."""
     time_min, time_max = _time_bounds(config)
-    items = fetch_events_with_credentials(credentials, time_min, time_max)
-    return [CalendarEvent.from_google(item) for item in items]
+    started = timer.perf_counter()
+    try:
+        items = fetch_events_with_credentials(credentials, time_min, time_max)
+        events = [CalendarEvent.from_google(item) for item in items]
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        _LOGGER.error(
+            "Google calendar fetch failed year=%s duration_ms=%d "
+            "error_type=%s",
+            config.get("date_from", "")[:4],
+            round((timer.perf_counter() - started) * 1000),
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            502, "Google Calendar could not be loaded; try again."
+        ) from exc
+    _LOGGER.info(
+        "Google calendar fetch completed year=%s event_count=%d duration_ms=%d",
+        config.get("date_from", "")[:4],
+        len(events),
+        round((timer.perf_counter() - started) * 1000),
+    )
+    return events
 
 
 def _event_keys(events: list[CalendarEvent]) -> set[str]:
@@ -366,27 +596,89 @@ def _event_keys(events: list[CalendarEvent]) -> set[str]:
     }
 
 
-def _page(title: str, body: str) -> HTMLResponse:
-    """Render a small private application shell."""
+def _page(title: str, body: str, script: str = "") -> HTMLResponse:
+    """Render the responsive private hosted application shell."""
+    styles = (
+        SHARED_THEME_CSS
+        + """
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: radial-gradient(circle at 82% 6%, var(--canvas-glow) 0,
+      transparent 32%), linear-gradient(145deg, var(--canvas-start),
+      var(--canvas-middle) 58%, var(--canvas-end));
+  color: var(--ink);
+  font: 16px/1.55 system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+a { color: var(--violet); }
+button, input, textarea { font: inherit; }
+button {
+  padding: 13px 20px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--violet);
+  color: white;
+  font-weight: 800;
+  cursor: pointer;
+}
+button:disabled { cursor: wait; opacity: .65; }
+a:focus-visible, button:focus-visible, input:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid var(--violet);
+  outline-offset: 3px;
+}
+.shell { width: min(960px, 100%); margin: auto; padding: clamp(20px, 5vw, 56px); }
+.brand { display: flex; justify-content: space-between; gap: 16px;
+  align-items: center; color: var(--indigo); font-weight: 800; }
+.eyebrow { margin-top: 48px; color: var(--violet); font-size: .78rem;
+  font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+h1 { margin: 10px 0 16px; color: var(--indigo); font-size: clamp(2.6rem,
+  8vw, 5.8rem); letter-spacing: -.065em; line-height: .96; }
+.lede { max-width: 670px; color: var(--muted); font-size: 1.1rem; }
+.card { margin: 28px 0; padding: clamp(20px, 4vw, 32px); border: 1px solid
+  var(--purple-border); border-radius: 24px; background: var(--paper-surface);
+  box-shadow: 0 20px 60px var(--purple-shadow); }
+.steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;
+  margin: 26px 0; padding: 0; list-style: none; }
+.steps li { padding: 12px; border-radius: 14px; background: var(--purple-surface);
+  color: var(--muted); font-size: .87rem; }
+.steps strong { display: block; color: var(--indigo); }
+.setup-form { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.field { display: grid; gap: 7px; }
+.field.wide, .form-actions { grid-column: 1 / -1; }
+label { color: var(--indigo); font-weight: 750; }
+input, textarea { width: 100%; padding: 12px 13px; border: 1px solid
+  var(--purple-border); border-radius: 12px; background: var(--paper-surface);
+  color: var(--ink); }
+textarea { min-height: 150px; resize: vertical; }
+small, .muted { color: var(--muted); }
+.form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px;
+  margin-top: 8px; }
+.status { min-height: 1.6em; color: var(--muted); }
+.privacy { border-left: 4px solid var(--teal-ink); background: var(--teal-surface);
+  border-radius: 8px; padding: 14px 18px; color: var(--teal-ink); }
+@media (max-width: 640px) {
+  .steps, .setup-form { grid-template-columns: 1fr; }
+  .field.wide, .form-actions { grid-column: auto; }
+  .brand { align-items: flex-start; }
+}
+"""
+    )
     content = (
         '<!doctype html><html lang="en"><head>'
         '<meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>{html.escape(title)}</title>"
-        "<style>body{font:16px system-ui;max-width:720px;margin:5rem auto;"
-        "padding:0 1.5rem;color:#292966}button,input{font:inherit}"
-        "button{padding:.8rem 1.2rem;border:0;border-radius:999px;"
-        "background:#5c5c99;color:white}form{display:grid;gap:1rem;"
-        "max-width:320px}input{padding:.7rem;border:1px solid #a3a3cc;"
-        "border-radius:.6rem}.muted{color:#65657e}</style></head><body>"
-        f"{body}</body></html>"
+        f"<title>{html.escape(title)}</title><style>{styles}</style></head>"
+        f'<body><div class="shell">{body}</div>'
+        f"<script>{script}</script></body></html>"
     )
     return HTMLResponse(content, headers=_SECURITY_HEADERS)
 
 
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request) -> HTMLResponse:
-    """Show a year selector for an authorized user or a sign-in page."""
+    """Show sign-in or the authorized per-run setup page."""
     try:
         settings = _settings()
         email, _credentials = _session(request, settings)
@@ -395,22 +687,90 @@ def home(request: Request) -> HTMLResponse:
             raise
         return _page(
             "Sign in",
-            "<main><h1>GCal Analyser</h1>"
-            '<p class="muted">Private calendar analysis.</p>'
-            '<form action="/auth/login" method="get">'
-            '<button type="submit">Sign in with Google</button></form></main>',
+            '<header class="brand"><span>GCal Analyser</span>'
+            '<span class="muted">Private calendar insights</span></header>'
+            '<main><div class="eyebrow">Your year, reviewed by you</div>'
+            "<h1>See where your<br>calendar time went.</h1>"
+            '<p class="lede">Connect read-only Google Calendar access, adjust '
+            "your categories, review event assignments, then generate a "
+            "private Wrapped-style report.</p>"
+            '<ol class="steps"><li><strong>01</strong>Sign in securely</li>'
+            "<li><strong>02</strong>Configure your run</li>"
+            "<li><strong>03</strong>Review categories</li>"
+            "<li><strong>04</strong>Explore your year</li></ol>"
+            '<div class="card"><form action="/auth/login" method="get">'
+            '<button type="submit">Sign in with Google</button></form>'
+            '<p class="privacy"><strong>Private by design:</strong> calendar '
+            "events and reports are not stored in a hosted database. "
+            "Google tokens remain in an encrypted browser session cookie."
+            "</p></div></main>",
         )
-    current_year = date.today().year
+
+    config = _load_config_for_year(date.today().year)
+    category_text = ", ".join(config["shared_categories"])
+    rules_text = "\n".join(
+        f"{category} = {', '.join(keywords)}"
+        for category, keywords in config.get("category_rules", {}).items()
+    )
+    loading_script = """
+const setupForm = document.querySelector('#setup-form');
+setupForm.addEventListener('submit', () => {
+  setupForm.setAttribute('aria-busy', 'true');
+  const button = setupForm.querySelector('button[type="submit"]');
+  button.disabled = true;
+  button.textContent = 'Loading calendar…';
+  document.querySelector('#setup-status').textContent =
+    'Connecting to Google Calendar. Keep this tab open; large calendars can take a moment.';
+});
+"""
     return _page(
-        "Choose a year",
-        "<main><h1>Choose a year</h1>"
-        f'<p class="muted">Signed in as {html.escape(email)}. '
-        '<a href="/auth/logout">Sign out</a></p>'
-        '<form action="/triage" method="get">'
-        '<label for="year">Calendar year</label>'
+        "Set up your calendar analysis",
+        '<header class="brand"><span>GCal Analyser</span>'
+        '<a href="/auth/logout">Sign out</a></header>'
+        '<main><div class="eyebrow">Google Calendar connected</div>'
+        "<h1>Shape your<br>analysis.</h1>"
+        f'<p class="lede">Signed in as <strong>{html.escape(email)}</strong>. '
+        "Change any setup value below for this run. Your defaults remain "
+        "unchanged.</p>"
+        '<section class="card"><form id="setup-form" class="setup-form" '
+        'action="/triage" method="post">'
+        '<div class="field"><label for="year">Calendar year</label>'
         f'<input id="year" name="year" type="number" min="2000" max="2100" '
-        f'value="{current_year}" required>'
-        '<button type="submit">Load my calendar</button></form></main>',
+        f'value="{date.today().year}" inputmode="numeric" required>'
+        "<small>Includes that full year in the selected timezone.</small></div>"
+        '<div class="field"><label for="timezone">Timezone</label>'
+        f'<input id="timezone" name="timezone" type="text" maxlength="80" '
+        f'value="{html.escape(str(config["timezone"]))}" required '
+        'autocomplete="off"></div>'
+        '<div class="field wide"><label for="shared_categories">'
+        "Shared categories</label>"
+        '<input id="shared_categories" name="shared_categories" type="text" '
+        f'value="{html.escape(category_text)}" maxlength="1000" required>'
+        "<small>Comma-separated. Add or remove categories for this run.</small>"
+        "</div>"
+        '<div class="field wide"><label for="category_rules">Automatic '
+        "keyword rules</label>"
+        '<textarea id="category_rules" name="category_rules" maxlength="12000">'
+        f"{html.escape(rules_text)}</textarea>"
+        "<small>One line per category: <code>health = gym, dentist, "
+        "therapy</code>. Leave a category off to use no automatic rule.</small>"
+        "</div>"
+        '<div class="field"><label for="friend">Profile label</label>'
+        f'<input id="friend" name="friend" type="text" maxlength="80" '
+        f'value="{html.escape(str(config["friend"]))}" required></div>'
+        '<div class="field"><label for="fragmented_day_event_threshold">'
+        "Fragmented-day threshold</label>"
+        '<input id="fragmented_day_event_threshold" '
+        'name="fragmented_day_event_threshold" type="number" min="1" max="100" '
+        f'value="{config["fragmented_day_event_threshold"]}" required></div>'
+        '<div class="form-actions"><button type="submit">Load my '
+        "calendar</button>"
+        '<span id="setup-status" class="status" role="status" '
+        'aria-live="polite"></span></div></form></section>'
+        '<p class="privacy"><strong>Review before report:</strong> automatic '
+        "rules are suggestions. You will confirm categories and exclusions "
+        "before analysis.</p></main>",
+        loading_script,
     )
 
 
@@ -459,7 +819,10 @@ def callback(request: Request) -> RedirectResponse:
     try:
         flow.fetch_token(authorization_response=authorization_response)
     except (OAuth2Error, RequestException, ValueError) as exc:
-        _LOGGER.exception("Google OAuth token exchange failed.")
+        _LOGGER.warning(
+            "Google OAuth token exchange failed error_type=%s",
+            type(exc).__name__,
+        )
         raise HTTPException(502, "Google OAuth token exchange failed.") from exc
     credentials = flow.credentials
     try:
@@ -468,7 +831,10 @@ def callback(request: Request) -> RedirectResponse:
             timeout=10,
         )
     except RequestException as exc:
-        _LOGGER.exception("Google OAuth identity lookup failed.")
+        _LOGGER.warning(
+            "Google OAuth identity lookup failed error_type=%s",
+            type(exc).__name__,
+        )
         raise HTTPException(
             502, "Google OAuth identity lookup failed."
         ) from exc
@@ -498,13 +864,23 @@ def logout() -> RedirectResponse:
     return response
 
 
-@app.get("/triage", response_class=HTMLResponse)
-def triage(request: Request, year: int) -> HTMLResponse:
-    """Fetch private events and render the category review page."""
-    settings = _settings()
-    _email, credentials = _session(request, settings)
+def _validate_origin(request: Request, settings: WebSettings) -> None:
+    """Reject state-changing requests from an unconfigured origin."""
+    origin = request.headers.get("origin")
+    if origin and origin != settings.origin:
+        raise HTTPException(403, "The request origin is not permitted.")
+
+
+def _render_triage(
+    settings: WebSettings,
+    email: str,
+    credentials: Credentials,
+    year: int,
+    hosted_changes: dict[str, Any] | None = None,
+) -> HTMLResponse:
+    """Fetch events and render the reviewed setup for one request."""
     _refresh_credentials(credentials)
-    config = _load_config_for_year(year)
+    config = _load_config_for_year(year, hosted_changes)
     events = _events(credentials, config)
     response = HTMLResponse(
         render_triage_html(
@@ -514,13 +890,44 @@ def triage(request: Request, year: int) -> HTMLResponse:
         ),
         headers=_SECURITY_HEADERS,
     )
-    _set_session_cookie(
-        response,
-        settings,
-        str(_email),
-        credentials,
-    )
+    _set_session_cookie(response, settings, email, credentials)
     return response
+
+
+@app.get("/triage", response_class=HTMLResponse)
+def triage(request: Request, year: int) -> HTMLResponse:
+    """Render triage from defaults for backwards-compatible direct links."""
+    settings = _settings()
+    email, credentials = _session(request, settings)
+    _validate_origin(request, settings)
+    return _render_triage(settings, email, credentials, year)
+
+
+@app.post("/triage", response_class=HTMLResponse)
+async def triage_from_setup(request: Request) -> HTMLResponse:
+    """Validate per-run setup and render the category review page."""
+    settings = _settings()
+    email, credentials = _session(request, settings)
+    _validate_origin(request, settings)
+    body = await request.body()
+    if len(body) > 32_000:
+        raise HTTPException(413, "The setup request is too large.")
+    try:
+        values = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+    except UnicodeDecodeError as exc:
+        raise HTTPException(400, "The setup form is not valid UTF-8.") from exc
+    try:
+        year = int(values.get("year", [""])[0])
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, "The selected year is invalid.") from exc
+    hosted_changes = _hosted_config_from_form(body)
+    return _render_triage(
+        settings,
+        email,
+        credentials,
+        year,
+        hosted_changes,
+    )
 
 
 @app.get("/triage.js")
@@ -533,13 +940,20 @@ def triage_script() -> Response:
     )
 
 
+def _complete_run_config(payload: dict[str, Any]) -> dict[str, Any]:
+    """Extract and validate the setup snapshot used by one completion."""
+    try:
+        year = int(payload.pop("year", date.today().year))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, "The selected year is invalid.") from exc
+    return _load_config_for_year(year, payload.pop("config", None))
+
+
 @app.post("/complete", response_class=HTMLResponse)
 async def complete(request: Request) -> HTMLResponse:
     """Validate category decisions and return an unpersisted private report."""
     settings = _settings()
-    origin = request.headers.get("origin")
-    if origin and origin != settings.origin:
-        raise HTTPException(403, "The request origin is not permitted.")
+    _validate_origin(request, settings)
     body = await request.body()
     if not body or len(body) > _MAX_REQUEST_BYTES:
         raise HTTPException(413, "The review request is too large.")
@@ -552,11 +966,7 @@ async def complete(request: Request) -> HTMLResponse:
 
     email, credentials = _session(request, settings)
     _refresh_credentials(credentials)
-    try:
-        year = int(payload.pop("year", date.today().year))
-    except (TypeError, ValueError) as exc:
-        raise HTTPException(422, "The selected year is invalid.") from exc
-    config = _load_config_for_year(year)
+    config = _complete_run_config(payload)
     events = _events(credentials, config)
     categories = set(config["shared_categories"]) | {"misc"}
     submission = validate_review_submission(
