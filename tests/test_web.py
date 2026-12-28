@@ -223,6 +223,24 @@ def test_web_origin_accepts_current_vercel_preview_alias() -> None:
     _validate_origin(request, SETTINGS)
 
 
+def test_web_origin_accepts_comma_separated_vercel_forwarding() -> None:
+    request = Request(
+        {
+            "type": "http",
+            "path": "/triage",
+            "scheme": "http",
+            "server": ("internal.vercel", 80),
+            "headers": [
+                (b"origin", b"https://branch-preview.vercel.app"),
+                (b"x-forwarded-proto", b"https, http"),
+                (b"x-forwarded-host", b"branch-preview.vercel.app, internal"),
+            ],
+        }
+    )
+
+    _validate_origin(request, SETTINGS)
+
+
 def test_web_origin_rejects_another_site() -> None:
     request = Request(
         {

@@ -230,6 +230,7 @@ def _decrypt(
             401, "The session is invalid; sign in again."
         ) from exc
     if not isinstance(result, dict):
+        _LOGGER.warning("Hosted session payload rejected reason=not-object")
         raise HTTPException(401, "The session is invalid; sign in again.")
     return result
 
@@ -271,6 +272,12 @@ def _session(
     if not _is_allowed_email(email, settings) or not isinstance(
         credentials_json, str
     ):
+        _LOGGER.warning(
+            "Hosted session authorization rejected allowed_email=%s "
+            "credentials_present=%s",
+            _is_allowed_email(email, settings),
+            isinstance(credentials_json, str),
+        )
         raise HTTPException(403, "This Google account is not permitted.")
     try:
         credentials = Credentials.from_authorized_user_info(
@@ -802,15 +809,36 @@ def _validate_origin(request: Request, settings: WebSettings) -> None:
         return
     forwarded_proto = request.headers.get("x-forwarded-proto")
     forwarded_host = request.headers.get("x-forwarded-host")
-    request_origin = (
-        f"{forwarded_proto}://{forwarded_host}"
-        if forwarded_proto and forwarded_host
-        else f"{request.url.scheme}://{request.url.netloc}"
+    if forwarded_proto and forwarded_host:
+        forwarded_proto = forwarded_proto.split(",", maxsplit=1)[0].strip()
+        forwarded_host = forwarded_host.split(",", maxsplit=1)[0].strip()
+    scope_server = request.scope.get("server")
+    request_host = (
+        f"{scope_server[0]}:{scope_server[1]}"
+        if scope_server and scope_server[1] not in {80, 443}
+        else scope_server[0]
+        if scope_server
+        else ""
     )
-    if origin not in {settings.origin, request_origin}:
+    request_origin = f"{request.scope.get('scheme', 'http')}://{request_host}"
+    candidates = {settings.origin, request_origin}
+    if forwarded_proto and forwarded_host:
+        candidates.add(f"{forwarded_proto}://{forwarded_host}")
+    host = request.headers.get("host")
+    if host:
+        candidates.add(
+            f"{request.scope.get('scheme', 'http')}://"
+            f"{host.split(',', 1)[0].strip()}"
+        )
+    if origin not in candidates:
         _LOGGER.warning(
-            "Rejected cross-origin hosted request expected=%s request_id=%s",
+            "Rejected cross-origin hosted request origin=%s expected=%s "
+            "configured=%s forwarded_host=%s host=%s request_id=%s",
+            origin,
             request_origin,
+            settings.origin,
+            forwarded_host,
+            request.headers.get("host"),
             getattr(request.state, "request_id", "unknown"),
         )
         raise HTTPException(403, "The request origin is not permitted.")
