@@ -84,6 +84,8 @@ deferred until a storage service is explicitly approved.
 - [x] Add loading feedback for calendar fetch and report generation.
 - [x] Add summary insights for common weekday/hour/window and attendee email
   frequency/time.
+- [x] Let hosted users select which accessible calendars to include. Keep the
+  primary calendar selected by default and request only selected IDs.
 - [ ] Verify mobile layout without exposing event data in unnecessary browser
   history, URLs, or logs.
 

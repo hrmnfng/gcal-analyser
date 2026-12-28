@@ -237,6 +237,9 @@ def build_summary(
             }
         )
         emails = _attendee_emails(event.attendees)
+        self_email = str(config.get("self_email", "")).casefold()
+        if self_email:
+            emails.discard(self_email)
         attendee_frequency.update(emails)
         if event.all_day:
             all_day_count += 1

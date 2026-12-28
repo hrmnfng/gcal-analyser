@@ -8,11 +8,13 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import Mock
 
+import googleapiclient.discovery
 import pytest
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 from gcal_analyser import web
+from gcal_analyser.google_calendar import fetch_events_with_credentials
 from gcal_analyser.web import (
     _oauth_attempt,
     _remember_oauth_state,
@@ -81,6 +83,10 @@ def test_web_settings_rejects_non_origin_base_url(
 def test_web_oauth_requests_google_canonical_email_scope() -> None:
     assert "email" not in _WEB_SCOPES
     assert "https://www.googleapis.com/auth/userinfo.email" in _WEB_SCOPES
+    assert (
+        "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+        in _WEB_SCOPES
+    )
 
 
 def test_web_allow_list_is_explicit_and_case_insensitive() -> None:
@@ -164,11 +170,47 @@ def test_web_oauth_state_supports_multiple_recent_attempts() -> None:
     assert _oauth_attempt(callback_request, SETTINGS, "unknown") is None
 
 
+def test_google_fetch_uses_only_selected_calendars(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requested_calendar_ids = []
+    service = Mock()
+    events_resource = service.events.return_value
+
+    def build_request(**kwargs: object) -> Mock:
+        requested_calendar_ids.append(str(kwargs["calendarId"]))
+        request = Mock()
+        request.execute.return_value = {
+            "items": [{"id": "event-id", "recurringEventId": "series"}]
+        }
+        return request
+
+    events_resource.list.side_effect = build_request
+    monkeypatch.setattr(
+        googleapiclient.discovery,
+        "build",
+        lambda *_args, **_kwargs: service,
+    )
+
+    items = fetch_events_with_credentials(
+        Mock(),
+        "2026-01-01T00:00:00+00:00",
+        "2027-01-01T00:00:00+00:00",
+        ("primary", "team@example.com"),
+    )
+
+    assert requested_calendar_ids == ["primary", "team@example.com"]
+    assert items[0]["id"] == "event-id"
+    assert items[1]["id"] == "team@example.com:event-id"
+    assert items[1]["recurringEventId"] == "team@example.com:series"
+
+
 def test_web_setup_form_builds_dynamic_run_configuration() -> None:
     form = (
         b"shared_categories=health%2C+career&"
         b"category_rules=health+%3D+gym%2C+doctor%0Acareer+%3D+meeting&"
-        b"timezone=Europe%2FLondon&fragmented_day_event_threshold=12"
+        b"timezone=Europe%2FLondon&fragmented_day_event_threshold=12&"
+        b"calendar_ids=primary&calendar_ids=team%40example.com"
     )
 
     config = _hosted_config_from_form(form)
@@ -181,6 +223,7 @@ def test_web_setup_form_builds_dynamic_run_configuration() -> None:
         },
         "timezone": "Europe/London",
         "fragmented_day_event_threshold": 12,
+        "calendar_ids": ["primary", "team@example.com"],
     }
 
 
@@ -266,11 +309,22 @@ def test_web_signed_in_home_exposes_dynamic_setup_and_request_id(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(web, "_settings", lambda: SETTINGS)
+    credentials = Mock()
     monkeypatch.setattr(
         web,
         "_session",
-        lambda _request, _settings: ("first@example.com", object()),
+        lambda _request, _settings: ("first@example.com", credentials),
     )
+    monkeypatch.setattr(web, "_refresh_credentials", lambda _credentials: None)
+    monkeypatch.setattr(
+        web,
+        "list_calendars_with_credentials",
+        lambda _credentials: [
+            {"id": "primary", "summary": "Personal", "primary": True},
+            {"id": "team@example.com", "summary": "Team"},
+        ],
+    )
+    monkeypatch.setattr(web, "_set_session_cookie", lambda *_args: None)
 
     response = web.home(Request({"type": "http", "headers": []}))
 
@@ -279,6 +333,9 @@ def test_web_signed_in_home_exposes_dynamic_setup_and_request_id(
     assert 'action="/triage" method="post"' in body
     assert 'name="shared_categories"' in body
     assert 'name="category_rules"' in body
+    assert 'name="calendar_ids"' in body
+    assert "Personal" in body
+    assert "Team" in body
     assert "<h1>Shape your analysis.</h1>" in body
     assert "Shape your<br>analysis." not in body
     assert "white-space: nowrap" in body

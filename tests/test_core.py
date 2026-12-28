@@ -257,7 +257,9 @@ def test_summary_includes_activity_and_email_attendee_patterns() -> None:
         )
     ]
 
-    summary = build_summary(events, CONFIG)
+    summary = build_summary(
+        events, {**CONFIG, "self_email": "blair@example.com"}
+    )
 
     assert summary["activity_patterns"] == {
         "most_common_weekday": {"label": "Tuesday", "event_count": 3},
@@ -269,7 +271,7 @@ def test_summary_includes_activity_and_email_attendee_patterns() -> None:
     }
     assert summary["attendee_patterns"] == {
         "most_frequent": {"email": "alex@example.com", "event_count": 3},
-        "most_time": {"email": "blair@example.com", "minutes": 240},
+        "most_time": {"email": "alex@example.com", "minutes": 180},
     }
     assert "alex@example.com" in render_html(summary)
 
