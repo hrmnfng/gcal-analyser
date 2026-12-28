@@ -83,8 +83,11 @@ The same `analyse` command accepts either `--input FILE` or `--google`. Google i
 ## Private Vercel deployment
 
 The Vercel entrypoint is `gcal_analyser.web:app`. It exposes only the Google
-Calendar OAuth flow and uses the existing in-memory analysis, triage, and
-report rendering code.
+Calendar OAuth flow and uses the existing request-scoped analysis, triage, and
+report rendering code. After sign-in, the hosted setup page lets users choose
+the year, timezone, categories, and category keyword rules for that run. The
+hosted profile label remains "you". Setup values are validated server-side and
+are not persisted.
 
 1. Rotate any previously exposed OAuth secret. Do not reuse the desktop OAuth
    client for deployment.
@@ -109,7 +112,12 @@ and code verifier are kept in a short-lived encrypted HttpOnly cookie. The
 email allow-list is checked during sign-in and on every use of the encrypted
 session cookie. OAuth tokens are also encrypted in an HttpOnly cookie;
 calendar events and generated reports exist only for the active request.
-Manual triage decisions are not persisted between sessions.
+Manual triage decisions are not persisted between sessions. The request-only
+hosted design fetches the selected calendar again when generating the final
+report, so it does not provide durable cross-request progress or background
+jobs. Browser loading feedback remains visible while Vercel performs the fetch.
+Google Calendar transport calls have bounded timeouts; failures return a safe
+retry message and are logged without event titles or token contents.
 
 The report and triage responses contain private event titles, timestamps, and
 guest details. They use `no-store`, strict referrer, frame-denial, and
