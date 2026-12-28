@@ -469,6 +469,10 @@ def test_web_middleware_adds_private_request_id_headers() -> None:
     assert response.headers["x-request-id"]
     assert response.headers["cache-control"] == "no-store"
     assert response.headers["x-frame-options"] == "DENY"
+    assert (
+        "form-action 'self' https://accounts.google.com"
+        in response.headers["content-security-policy"]
+    )
 
 
 def test_web_middleware_logs_failed_request_context(
