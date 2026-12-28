@@ -23,7 +23,8 @@ A local-first Python CLI that analyses a personal Google Calendar, supports ICS/
 
 ## Confirmed initial configuration
 
-- Shared categories: `relationships`, `family`, `health`, `career`, `self-care`.
+- Shared categories: `relationships`, `family`, `health`, `career`,
+  `self-care`, `travel`.
 - Keep `Misc` as a separate fallback category.
 - Date range, friend profile, and target timezone are configurable rather than hard-coded.
 
@@ -53,7 +54,7 @@ Generate a versioned summary JSON containing event counts, event-hours, category
 
 Render a self-contained, offline-capable HTML deck from summary JSON, with included events, dates and available guests under each category. Keep rendering decoupled from analytics. Format elapsed time as whole hours and minutes and capitalize category labels for presentation. Use the requested lavender palette (`#CCCCFF`, `#A3A3CC`, `#5C5C99`, `#292966`) with high-contrast neutrals as needed. Make PNG generation an optional extra so the basic workflow does not require browser tooling.
 
-Each analysis opens a local HTML triage page by default; `--no-triage` skips it. The page shows a clickable 12-month preview, chronological date/time stamps, and all identified events. Deterministic rules produce preselected provisional categories; triage provides manual overrides. Unmatched events have an unchecked exclusion checkbox and are omitted if left without a category. Standalone same-title events remain independent by source ID; recurring instances share manual choices only by series ID. On proceed, decisions are persisted and the generated summary opens in the browser. All five shared categories plus `Misc` are selectable.
+Each analysis opens a local HTML triage page by default; `--no-triage` skips it. The page shows a clickable 12-month preview, chronological date/time stamps, and all identified events. Deterministic rules produce preselected provisional categories; triage provides manual overrides. Unmatched events have an unchecked exclusion checkbox and are omitted if left without a category. Standalone same-title events remain independent by source ID; recurring instances share manual choices only by series ID. On proceed, decisions are persisted and the generated summary opens in the browser. All six shared categories plus `Misc` are selectable.
 
 ### 7. Documentation and operational polish
 

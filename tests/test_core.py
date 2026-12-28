@@ -460,6 +460,7 @@ def test_triage_page_shows_titles_dates_and_misc_option() -> None:
     assert '"normalized_title": "project planning"' in page
     assert '"datetimes": ["Fri 01 May 2026, 05:00"]' in page
     assert "Proceed to summary analysis" in page
+    assert ".needs-category select" in page
     assert 'id="triage-categories"' in page
     assert 'src="/triage.js"' in page
 
@@ -472,6 +473,8 @@ def test_triage_javascript_is_a_separate_asset() -> None:
     assert "triage-categories" in script
     assert "select.disabled = isExcluded" in script
     assert "select.disabled = excludeCheckbox.checked" in script
+    assert "select.classList.toggle('needs-review', !select.value" in script
+    assert "row.classList.toggle('needs-category'" in script
     assert "fetch('/complete'" in script
     assert "const excluded = new Set();" in script
     assert ".filter((entry) => !entry.suggested_category)" not in script

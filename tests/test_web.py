@@ -353,6 +353,8 @@ def test_web_default_config_removes_friends_category() -> None:
 
     assert "friends" not in config["shared_categories"]
     assert "friends" not in config["category_rules"]
+    assert "travel" in config["shared_categories"]
+    assert config["category_rules"]["travel"] == ["flight", "cruise", "airport"]
 
 
 def test_web_hosted_config_always_uses_you_profile(
